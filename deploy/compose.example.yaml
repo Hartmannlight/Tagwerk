@@ -1,0 +1,34 @@
+# Tagwerk hub – example for a Linux host (spec 2.7 / 12).
+#   docker compose -f compose.example.yaml up -d   → http://<host>:8080 → first-run setup in the browser
+# The bundled sidecar node starts automatically and offers the virtual "Testdrucker".
+services:
+  tagwerk:
+    image: tagwerk:dev            # built with: docker build -f deploy/Dockerfile -t tagwerk:dev .
+    restart: unless-stopped
+    # network_mode: host           # Linux only: mDNS announces shared printers (spec 9.7); then drop "ports". Docker Desktop (Windows/macOS) cannot reach the LAN with mDNS (D-152)
+    ports:
+      - "8080:8080"               # Studio + API + node WebSocket (/node)
+      - "8631:8631"               # IPP: printers shared as system printers (spec 9); without host network no mDNS,
+                                  #      add the queue manually (Studio → Drucker → Systemdrucker)
+    volumes:
+      - tagwerk-data:/data        # SQLite DB, blobs (artifacts, assets), sidecar node state
+    environment:
+      TAGWERK_PUBLIC_URL: "http://labels.example.lan:8080"
+      TAGWERK_LOG_LEVEL: info
+      # TAGWERK_TRUST_PROXY: "true"            # behind a reverse proxy that terminates TLS
+      # TAGWERK_METRICS_TOKEN: "change-me"     # /api/v1/metrics without admin session
+      # TAGWERK_LOCAL_NODE: "false"            # disable the sidecar node (no test printer)
+      TAGWERK_LABELIZE_URL: "http://labelize:8080"   # ZPL previews; remove (and the labelize service) → no ZPL previews
+    # USB printers attached directly to this host need the device passed through, e.g.:
+    # devices:
+    #   - /dev/bus/usb:/dev/bus/usb
+
+  # Self-hosted ZPL renderer for previews (spec 4.10, D-141). API only, no web UI, no published port.
+  labelize:
+    image: goodboy008/labelize:1.13
+    restart: unless-stopped
+    environment:
+      LABELIZE_PLAYGROUND_ENABLED: "false"
+
+volumes:
+  tagwerk-data:

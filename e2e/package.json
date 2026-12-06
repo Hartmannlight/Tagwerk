@@ -1,0 +1,9 @@
+{
+  "name": "tagwerk-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Browser E2E against a running hub container (see deploy/e2e.sh). Not part of the pnpm workspace.",
+  "devDependencies": {
+    "@playwright/test": "1.65.2"
+  }
+}

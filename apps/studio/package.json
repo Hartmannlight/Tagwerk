@@ -1,0 +1,35 @@
+{
+  "name": "@tagwerk/studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@radix-ui/react-dialog": "1.3.2",
+    "@tagwerk/label-format": "workspace:*",
+    "@tagwerk/render": "workspace:*",
+    "@tanstack/react-query": "5.108.5",
+    "@tanstack/react-router": "1.170.46",
+    "canvaskit-wasm": "0.42.0",
+    "i18next": "27.2.11",
+    "lucide-react": "1.88.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-i18next": "18.0.3",
+    "yoga-layout": "3.2.1",
+    "zustand": "5.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "tailwindcss": "4.3.5",
+    "vite": "8.4.1"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "t": "printer.attach",
+  "id": "m8",
+  "p": {
+    "printerId": "prn_01",
+    "driver": "virtual",
+    "localId": "virtual:test",
+    "connection": {
+      "kind": "virtual",
+      "name": "test"
+    }
+  }
+}

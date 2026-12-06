@@ -1,0 +1,12 @@
+{
+  "t": "settings.applied",
+  "id": "m25",
+  "p": {
+    "changeId": "chg_01",
+    "state": "applied",
+    "readback": {
+      "darkness": 20
+    },
+    "persisted": "sent_verified"
+  }
+}

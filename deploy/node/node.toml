@@ -1,0 +1,15 @@
+# Tagwerk node configuration (spec 7.6). hub_url/node_id/credential live in data_dir/credentials.toml (from pairing).
+data_dir = "/var/lib/tagwerk-node"
+log_level = "info"
+# only for LAN tests with a hub on plain http:// / ws://
+allow_insecure = false
+
+[discovery]
+usb = true
+serial = false
+ble = false
+
+# fixed devices in addition to discovery, e.g. a Zebra via usblp:
+# [[device]]
+# driver = "zebra-zpl"
+# connection = { kind = "chardev", path = "/dev/usb/lp0" }

@@ -1,0 +1,10 @@
+{
+  "t": "action.result",
+  "id": "m27",
+  "re": "m0",
+  "p": {
+    "actionId": "act_01",
+    "ok": true,
+    "message": "done"
+  }
+}

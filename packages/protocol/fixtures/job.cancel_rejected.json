@@ -1,0 +1,8 @@
+{
+  "t": "job.cancel_rejected",
+  "id": "m21",
+  "p": {
+    "jobId": "job_01",
+    "attemptId": "att_01"
+  }
+}

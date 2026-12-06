@@ -1,0 +1,31 @@
+{
+  "t": "job.offer",
+  "id": "m12",
+  "p": {
+    "jobId": "job_01",
+    "attemptId": "att_01",
+    "printerId": "prn_01",
+    "kind": "raster",
+    "dpi": 203,
+    "pages": [
+      {
+        "hash": "sha256:abababababababababababababababababababababababababababababababab",
+        "widthDots": 400,
+        "heightDots": 200
+      }
+    ],
+    "sequence": [
+      0,
+      0,
+      0
+    ],
+    "mediaHint": {
+      "sensing": "gap",
+      "widthMm": 50,
+      "lengthMm": 25
+    },
+    "jobSettings": {
+      "density": 3
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "t": "welcome",
+  "id": "m2",
+  "re": "m0",
+  "p": {
+    "nodeId": "nod_01",
+    "hubVersion": "0.1.0",
+    "serverTime": "2026-12-05T10:00:00.000Z",
+    "statusIntervalSec": 30,
+    "printers": [
+      {
+        "printerId": "prn_01",
+        "driver": "virtual",
+        "localId": "virtual:test",
+        "connection": {
+          "kind": "virtual",
+          "name": "test"
+        }
+      },
+      {
+        "printerId": "prn_02",
+        "driver": "zebra-zpl",
+        "connection": {
+          "kind": "tcp",
+          "host": "192.168.1.50",
+          "port": 9100
+        },
+        "capabilityOverrides": {
+          "cutter": true
+        }
+      }
+    ]
+  }
+}

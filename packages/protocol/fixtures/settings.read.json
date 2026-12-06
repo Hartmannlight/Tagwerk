@@ -1,0 +1,7 @@
+{
+  "t": "settings.read",
+  "id": "m22",
+  "p": {
+    "printerId": "prn_01"
+  }
+}

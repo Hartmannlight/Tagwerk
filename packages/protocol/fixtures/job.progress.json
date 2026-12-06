@@ -1,0 +1,10 @@
+{
+  "t": "job.progress",
+  "id": "m16",
+  "p": {
+    "jobId": "job_01",
+    "attemptId": "att_01",
+    "labelsDone": 2,
+    "confirmation": "transport"
+  }
+}

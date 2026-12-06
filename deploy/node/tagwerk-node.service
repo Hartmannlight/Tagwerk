@@ -1,0 +1,31 @@
+# Tagwerk node (spec 7.6–7.8): runs as user `tagwerk` without root; devices via udev group `tagwerk`.
+[Unit]
+Description=Tagwerk Node – printer gateway
+Documentation=https://tagwerk.dev/docs/node
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=tagwerk
+Group=tagwerk
+ExecStart=/usr/bin/tagwerk-node run --config /etc/tagwerk-node/node.toml
+Restart=always
+RestartSec=2
+# hardening – USB/serial devices stay reachable through /dev (no PrivateDevices)
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/tagwerk-node
+StateDirectory=tagwerk-node
+StateDirectoryMode=0750
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target

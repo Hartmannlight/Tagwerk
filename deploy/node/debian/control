@@ -1,0 +1,11 @@
+Package: tagwerk-node
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Tagwerk <dev@tagwerk.invalid>
+Section: misc
+Priority: optional
+Depends: adduser, systemd
+Homepage: https://tagwerk.dev
+Description: Tagwerk Node – printer gateway for label printers
+ Connects USB/serial/Bluetooth label printers (Zebra ZPL, Niimbot) to a
+ Tagwerk hub. Runs as user tagwerk without root.

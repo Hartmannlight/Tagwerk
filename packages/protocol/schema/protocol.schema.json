@@ -1,0 +1,1615 @@
+{
+  "hello": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "protocol": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      },
+      "nodeVersion": {
+        "type": "string"
+      },
+      "platform": {
+        "type": "object",
+        "properties": {
+          "os": {
+            "type": "string"
+          },
+          "arch": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "os",
+          "arch",
+          "hostname"
+        ],
+        "additionalProperties": false
+      },
+      "drivers": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "version"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "inflight": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "jobId": {
+              "type": "string"
+            },
+            "attemptId": {
+              "type": "string"
+            },
+            "printerId": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "started",
+                "completed",
+                "failed",
+                "unknown"
+              ]
+            },
+            "labelsDone": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "bytesSent": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "safe": {
+              "type": "boolean"
+            },
+            "confirmation": {
+              "type": "string",
+              "enum": [
+                "transport",
+                "device"
+              ]
+            },
+            "code": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "jobId",
+            "attemptId",
+            "printerId",
+            "state",
+            "labelsDone",
+            "bytesSent"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "protocol",
+      "nodeVersion",
+      "platform",
+      "drivers",
+      "inflight"
+    ],
+    "additionalProperties": false
+  },
+  "welcome": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "nodeId": {
+        "type": "string"
+      },
+      "hubVersion": {
+        "type": "string"
+      },
+      "serverTime": {
+        "type": "string"
+      },
+      "statusIntervalSec": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991
+      },
+      "printers": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "printerId": {
+              "type": "string"
+            },
+            "driver": {
+              "type": "string"
+            },
+            "localId": {
+              "type": "string"
+            },
+            "connection": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "usb"
+                    },
+                    "vendorId": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "productId": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "serial": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "vendorId",
+                    "productId"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "chardev"
+                    },
+                    "path": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "path"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "serial"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "baud": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "path"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "ble"
+                    },
+                    "address": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "address"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "tcp"
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "port": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65535
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "host",
+                    "port"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "virtual"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "desiredStatusIntervalSec": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "capabilityOverrides": {
+              "type": "object",
+              "properties": {
+                "dpi": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "printWidthDots": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "maxLengthDots": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "accepts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "raster",
+                      "zpl"
+                    ]
+                  }
+                },
+                "mediaAlignment": {
+                  "type": "string",
+                  "enum": [
+                    "left",
+                    "center"
+                  ]
+                },
+                "thermalTransfer": {
+                  "type": "boolean"
+                },
+                "cutter": {
+                  "type": "boolean"
+                },
+                "peeler": {
+                  "type": "boolean"
+                },
+                "deviceConfirmation": {
+                  "type": "boolean"
+                },
+                "statusQuery": {
+                  "type": "boolean"
+                },
+                "odometer": {
+                  "type": "boolean"
+                },
+                "battery": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "printerId",
+            "driver",
+            "connection"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "nodeId",
+      "hubVersion",
+      "serverTime",
+      "statusIntervalSec",
+      "printers"
+    ],
+    "additionalProperties": false
+  },
+  "error": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "code": {
+        "type": "string"
+      },
+      "message": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "code",
+      "message"
+    ],
+    "additionalProperties": false
+  },
+  "ack": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "discover": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "printer.discovered": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "localId": {
+        "type": "string"
+      },
+      "driver": {
+        "type": "string"
+      },
+      "model": {
+        "type": "string"
+      },
+      "serial": {
+        "type": "string"
+      },
+      "connection": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "usb"
+              },
+              "vendorId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "productId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "serial": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "vendorId",
+              "productId"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "chardev"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "serial"
+              },
+              "path": {
+                "type": "string"
+              },
+              "baud": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "ble"
+              },
+              "address": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "address"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "tcp"
+              },
+              "host": {
+                "type": "string"
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              }
+            },
+            "required": [
+              "kind",
+              "host",
+              "port"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "virtual"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "capabilities": {
+        "type": "object",
+        "properties": {
+          "dpi": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "printWidthDots": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "maxLengthDots": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "accepts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "raster",
+                "zpl"
+              ]
+            }
+          },
+          "mediaAlignment": {
+            "type": "string",
+            "enum": [
+              "left",
+              "center"
+            ]
+          },
+          "thermalTransfer": {
+            "type": "boolean"
+          },
+          "cutter": {
+            "type": "boolean"
+          },
+          "peeler": {
+            "type": "boolean"
+          },
+          "deviceConfirmation": {
+            "type": "boolean"
+          },
+          "statusQuery": {
+            "type": "boolean"
+          },
+          "odometer": {
+            "type": "boolean"
+          },
+          "battery": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dpi",
+          "printWidthDots",
+          "accepts",
+          "mediaAlignment",
+          "thermalTransfer",
+          "cutter",
+          "peeler",
+          "deviceConfirmation",
+          "statusQuery",
+          "odometer",
+          "battery"
+        ],
+        "additionalProperties": false
+      },
+      "settingsSchema": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      },
+      "actions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "dangerous": {
+              "type": "boolean"
+            },
+            "description": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "label"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "localId",
+      "driver",
+      "model",
+      "connection",
+      "capabilities",
+      "settingsSchema",
+      "actions"
+    ],
+    "additionalProperties": false
+  },
+  "printer.gone": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "localId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "localId"
+    ],
+    "additionalProperties": false
+  },
+  "printer.attach": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "printerId": {
+        "type": "string"
+      },
+      "driver": {
+        "type": "string"
+      },
+      "localId": {
+        "type": "string"
+      },
+      "connection": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "usb"
+              },
+              "vendorId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "productId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "serial": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "vendorId",
+              "productId"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "chardev"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "serial"
+              },
+              "path": {
+                "type": "string"
+              },
+              "baud": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "ble"
+              },
+              "address": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "address"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "tcp"
+              },
+              "host": {
+                "type": "string"
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              }
+            },
+            "required": [
+              "kind",
+              "host",
+              "port"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "virtual"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "desiredStatusIntervalSec": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991
+      },
+      "capabilityOverrides": {
+        "type": "object",
+        "properties": {
+          "dpi": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "printWidthDots": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "maxLengthDots": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "accepts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "raster",
+                "zpl"
+              ]
+            }
+          },
+          "mediaAlignment": {
+            "type": "string",
+            "enum": [
+              "left",
+              "center"
+            ]
+          },
+          "thermalTransfer": {
+            "type": "boolean"
+          },
+          "cutter": {
+            "type": "boolean"
+          },
+          "peeler": {
+            "type": "boolean"
+          },
+          "deviceConfirmation": {
+            "type": "boolean"
+          },
+          "statusQuery": {
+            "type": "boolean"
+          },
+          "odometer": {
+            "type": "boolean"
+          },
+          "battery": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "printerId",
+      "driver",
+      "connection"
+    ],
+    "additionalProperties": false
+  },
+  "printer.detach": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "printerId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "printerId"
+    ],
+    "additionalProperties": false
+  },
+  "printer.status": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "printerId": {
+        "type": "string"
+      },
+      "status": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "printing",
+              "paused",
+              "attention",
+              "offline",
+              "unknown"
+            ]
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "paper_out",
+                    "ribbon_out",
+                    "head_open",
+                    "paused",
+                    "buffer_full",
+                    "head_too_hot",
+                    "head_too_cold",
+                    "cover_open",
+                    "battery_low",
+                    "communication_error",
+                    "other"
+                  ]
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "error",
+                    "warning"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "severity"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "batteryPercent": {
+            "type": "number"
+          },
+          "odometer": {
+            "type": "object",
+            "properties": {
+              "labels": {
+                "type": "number"
+              },
+              "lengthMm": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": false
+          },
+          "firmware": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "conditions"
+        ],
+        "additionalProperties": false
+      },
+      "at": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "printerId",
+      "status",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "printer.capabilities": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "printerId": {
+        "type": "string"
+      },
+      "capabilities": {
+        "type": "object",
+        "properties": {
+          "dpi": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "printWidthDots": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "maxLengthDots": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "accepts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "raster",
+                "zpl"
+              ]
+            }
+          },
+          "mediaAlignment": {
+            "type": "string",
+            "enum": [
+              "left",
+              "center"
+            ]
+          },
+          "thermalTransfer": {
+            "type": "boolean"
+          },
+          "cutter": {
+            "type": "boolean"
+          },
+          "peeler": {
+            "type": "boolean"
+          },
+          "deviceConfirmation": {
+            "type": "boolean"
+          },
+          "statusQuery": {
+            "type": "boolean"
+          },
+          "odometer": {
+            "type": "boolean"
+          },
+          "battery": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dpi",
+          "printWidthDots",
+          "accepts",
+          "mediaAlignment",
+          "thermalTransfer",
+          "cutter",
+          "peeler",
+          "deviceConfirmation",
+          "statusQuery",
+          "odometer",
+          "battery"
+        ],
+        "additionalProperties": false
+      },
+      "settingsSchema": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      },
+      "actions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "dangerous": {
+              "type": "boolean"
+            },
+            "description": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "label"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "printerId",
+      "capabilities",
+      "settingsSchema",
+      "actions"
+    ],
+    "additionalProperties": false
+  },
+  "job.offer": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "jobId": {
+        "type": "string"
+      },
+      "attemptId": {
+        "type": "string"
+      },
+      "printerId": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "raster",
+          "raw"
+        ]
+      },
+      "dpi": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      },
+      "pages": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "hash": {
+              "type": "string"
+            },
+            "widthDots": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "heightDots": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "hash",
+            "widthDots",
+            "heightDots"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "sequence": {
+        "type": "array",
+        "items": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "mediaHint": {
+        "type": "object",
+        "properties": {
+          "sensing": {
+            "type": "string",
+            "enum": [
+              "gap",
+              "mark",
+              "continuous"
+            ]
+          },
+          "widthMm": {
+            "type": "number"
+          },
+          "lengthMm": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "sensing",
+          "widthMm",
+          "lengthMm"
+        ],
+        "additionalProperties": false
+      },
+      "jobSettings": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      }
+    },
+    "required": [
+      "jobId",
+      "attemptId",
+      "printerId",
+      "kind",
+      "dpi",
+      "pages",
+      "sequence",
+      "mediaHint",
+      "jobSettings"
+    ],
+    "additionalProperties": false
+  },
+  "job.accepted": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "jobId": {
+        "type": "string"
+      },
+      "attemptId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "jobId",
+      "attemptId"
+    ],
+    "additionalProperties": false
+  },
+  "job.rejected": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "jobId": {
+        "type": "string"
+      },
+      "attemptId": {
+        "type": "string"
+      },
+      "code": {
+        "type": "string",
+        "enum": [
+          "busy",
+          "printer_offline",
+          "unsupported",
+          "invalid_payload",
+          "not_attached"
+        ]
+      },
+      "message": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "jobId",
+      "attemptId",
+      "code",
+      "message"
+    ],
+    "additionalProperties": false
+  },
+  "job.started": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "jobId": {
+        "type": "string"
+      },
+      "attemptId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "jobId",
+      "attemptId"
+    ],
+    "additionalProperties": false
+  },
+  "job.progress": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "jobId": {
+        "type": "string"
+      },
+      "attemptId": {
+        "type": "string"
+      },
+      "labelsDone": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "confirmation": {
+        "type": "string",
+        "enum": [
+          "transport",
+          "device"
+        ]
+      }
+    },
+    "required": [
+      "jobId",
+      "attemptId",
+      "labelsDone",
+      "confirmation"
+    ],
+    "additionalProperties": false
+  },
+  "job.completed": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "jobId": {
+        "type": "string"
+      },
+      "attemptId": {
+        "type": "string"
+      },
+      "labelsDone": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "bytesSent": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "confirmation": {
+        "type": "string",
+        "enum": [
+          "transport",
+          "device"
+        ]
+      }
+    },
+    "required": [
+      "jobId",
+      "attemptId",
+      "labelsDone",
+      "bytesSent",
+      "confirmation"
+    ],
+    "additionalProperties": false
+  },
+  "job.failed": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "jobId": {
+        "type": "string"
+      },
+      "attemptId": {
+        "type": "string"
+      },
+      "labelsDone": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "bytesSent": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "safe": {
+        "type": "boolean"
+      },
+      "code": {
+        "type": "string"
+      },
+      "message": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "jobId",
+      "attemptId",
+      "labelsDone",
+      "bytesSent",
+      "safe",
+      "code",
+      "message"
+    ],
+    "additionalProperties": false
+  },
+  "job.cancel": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "jobId": {
+        "type": "string"
+      },
+      "attemptId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "jobId",
+      "attemptId"
+    ],
+    "additionalProperties": false
+  },
+  "job.canceled": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "jobId": {
+        "type": "string"
+      },
+      "attemptId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "jobId",
+      "attemptId"
+    ],
+    "additionalProperties": false
+  },
+  "job.cancel_rejected": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "jobId": {
+        "type": "string"
+      },
+      "attemptId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "jobId",
+      "attemptId"
+    ],
+    "additionalProperties": false
+  },
+  "settings.read": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "printerId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "printerId"
+    ],
+    "additionalProperties": false
+  },
+  "settings.values": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "printerId": {
+        "type": "string"
+      },
+      "values": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      },
+      "at": {
+        "type": "string"
+      },
+      "raw": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "printerId",
+      "values",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "settings.apply": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "changeId": {
+        "type": "string"
+      },
+      "printerId": {
+        "type": "string"
+      },
+      "values": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      },
+      "persist": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "changeId",
+      "printerId",
+      "values",
+      "persist"
+    ],
+    "additionalProperties": false
+  },
+  "settings.applied": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "changeId": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "applied",
+          "partially_applied",
+          "failed",
+          "unknown"
+        ]
+      },
+      "readback": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      },
+      "persisted": {
+        "type": "string",
+        "enum": [
+          "not_requested",
+          "sent_verified",
+          "sent_unverified",
+          "failed"
+        ]
+      },
+      "mismatches": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "error": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "changeId",
+      "state",
+      "readback",
+      "persisted"
+    ],
+    "additionalProperties": false
+  },
+  "action.run": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "actionId": {
+        "type": "string"
+      },
+      "printerId": {
+        "type": "string"
+      },
+      "action": {
+        "type": "string"
+      },
+      "params": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      }
+    },
+    "required": [
+      "actionId",
+      "printerId",
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "action.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "actionId": {
+        "type": "string"
+      },
+      "ok": {
+        "type": "boolean"
+      },
+      "message": {
+        "type": "string"
+      },
+      "data": {}
+    },
+    "required": [
+      "actionId",
+      "ok"
+    ],
+    "additionalProperties": false
+  }
+}

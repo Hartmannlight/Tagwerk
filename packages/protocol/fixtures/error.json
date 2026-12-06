@@ -1,0 +1,8 @@
+{
+  "t": "error",
+  "id": "m3",
+  "p": {
+    "code": "unknown_type",
+    "message": "unknown message type foo"
+  }
+}

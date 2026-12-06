@@ -1,0 +1,49 @@
+{
+  "t": "printer.discovered",
+  "id": "m6",
+  "p": {
+    "localId": "virtual:test",
+    "driver": "virtual",
+    "model": "Virtual 203",
+    "serial": "VIRT-0001",
+    "connection": {
+      "kind": "virtual",
+      "name": "test"
+    },
+    "capabilities": {
+      "dpi": 203,
+      "printWidthDots": 832,
+      "accepts": [
+        "raster",
+        "zpl"
+      ],
+      "mediaAlignment": "left",
+      "thermalTransfer": true,
+      "cutter": false,
+      "peeler": false,
+      "deviceConfirmation": false,
+      "statusQuery": true,
+      "odometer": false,
+      "battery": false
+    },
+    "settingsSchema": {
+      "type": "object",
+      "properties": {
+        "behavior": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "slow"
+          ],
+          "x-scope": "device"
+        }
+      }
+    },
+    "actions": [
+      {
+        "id": "test_pattern",
+        "label": "Testmuster"
+      }
+    ]
+  }
+}

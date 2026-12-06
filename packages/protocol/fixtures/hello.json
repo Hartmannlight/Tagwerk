@@ -1,0 +1,30 @@
+{
+  "t": "hello",
+  "id": "m1",
+  "p": {
+    "protocol": 1,
+    "nodeVersion": "0.1.0",
+    "platform": {
+      "os": "linux",
+      "arch": "aarch64",
+      "hostname": "pi-werkstatt"
+    },
+    "drivers": [
+      {
+        "name": "virtual",
+        "version": "0.1.0"
+      }
+    ],
+    "inflight": [
+      {
+        "jobId": "job_01",
+        "attemptId": "att_01",
+        "printerId": "prn_01",
+        "state": "completed",
+        "labelsDone": 3,
+        "bytesSent": 1200,
+        "confirmation": "transport"
+      }
+    ]
+  }
+}

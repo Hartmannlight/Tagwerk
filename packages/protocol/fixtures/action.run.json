@@ -1,0 +1,9 @@
+{
+  "t": "action.run",
+  "id": "m26",
+  "p": {
+    "actionId": "act_01",
+    "printerId": "prn_01",
+    "action": "test_pattern"
+  }
+}

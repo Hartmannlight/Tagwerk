@@ -1,0 +1,13 @@
+{
+  "t": "job.failed",
+  "id": "m18",
+  "p": {
+    "jobId": "job_01",
+    "attemptId": "att_01",
+    "labelsDone": 1,
+    "bytesSent": 500,
+    "safe": false,
+    "code": "disconnected",
+    "message": "connection lost"
+  }
+}

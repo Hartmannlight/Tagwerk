@@ -1,0 +1,19 @@
+{
+  "t": "printer.status",
+  "id": "m10",
+  "p": {
+    "printerId": "prn_01",
+    "status": {
+      "state": "attention",
+      "conditions": [
+        {
+          "code": "paper_out",
+          "severity": "error",
+          "message": "Papier leer"
+        }
+      ],
+      "firmware": "V1.0"
+    },
+    "at": "2026-12-05T10:00:01.000Z"
+  }
+}

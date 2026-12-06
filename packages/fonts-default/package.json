@@ -1,0 +1,14 @@
+{
+  "name": "@tagwerk/fonts-default",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./index.ts", "./fonts/*": "./fonts/*" },
+  "devDependencies": {
+    "@expo-google-fonts/inter": "0.4.2",
+    "@expo-google-fonts/jetbrains-mono": "0.4.1",
+    "@expo-google-fonts/noto-sans": "0.4.2",
+    "@expo-google-fonts/noto-sans-symbols-2": "0.4.1",
+    "@expo-google-fonts/noto-emoji": "0.4.8"
+  }
+}

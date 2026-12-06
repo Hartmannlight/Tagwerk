@@ -1,0 +1,8 @@
+{
+  "t": "job.canceled",
+  "id": "m20",
+  "p": {
+    "jobId": "job_01",
+    "attemptId": "att_01"
+  }
+}

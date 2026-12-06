@@ -1,0 +1,23 @@
+{
+  "name": "@tagwerk/render",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./node": "./src/node.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@tagwerk/fonts-default": "workspace:*",
+    "@tagwerk/label-format": "workspace:*",
+    "bwip-js": "4.11.4",
+    "canvaskit-wasm": "0.42.0",
+    "yoga-layout": "3.2.1"
+  },
+  "devDependencies": {
+    "zxing-wasm": "3.1.8"
+  }
+}

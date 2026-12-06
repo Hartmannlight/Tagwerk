@@ -1,0 +1,11 @@
+{
+  "t": "job.completed",
+  "id": "m17",
+  "p": {
+    "jobId": "job_01",
+    "attemptId": "att_01",
+    "labelsDone": 3,
+    "bytesSent": 1200,
+    "confirmation": "device"
+  }
+}

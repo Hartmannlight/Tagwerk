@@ -1,0 +1,12 @@
+{
+  "t": "settings.apply",
+  "id": "m24",
+  "p": {
+    "changeId": "chg_01",
+    "printerId": "prn_01",
+    "values": {
+      "darkness": 20
+    },
+    "persist": true
+  }
+}

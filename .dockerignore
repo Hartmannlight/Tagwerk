@@ -1,0 +1,10 @@
+**/node_modules
+target
+.git
+.devdata
+**/dist
+packages/render/golden/actual
+test-results
+playwright-report
+*.log
+.env

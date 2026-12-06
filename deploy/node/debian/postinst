@@ -1,0 +1,17 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+  getent group tagwerk >/dev/null || addgroup --system tagwerk
+  getent passwd tagwerk >/dev/null || adduser --system --ingroup tagwerk --home /var/lib/tagwerk-node --no-create-home --shell /usr/sbin/nologin tagwerk
+  for g in dialout bluetooth; do getent group "$g" >/dev/null && adduser tagwerk "$g" >/dev/null || true; done
+  install -d -m 0750 -o tagwerk -g tagwerk /var/lib/tagwerk-node
+  udevadm control --reload-rules 2>/dev/null && udevadm trigger --subsystem-match=usb --subsystem-match=usbmisc 2>/dev/null || true
+  systemctl daemon-reload || true
+  if [ -f /var/lib/tagwerk-node/credentials.toml ]; then
+    systemctl enable tagwerk-node >/dev/null 2>&1 || true
+    systemctl restart tagwerk-node || true
+  else
+    echo "tagwerk-node: pair with 'sudo tagwerk-node pair …' (Studio → Nodes), then 'sudo systemctl enable --now tagwerk-node'"
+  fi
+fi
+exit 0

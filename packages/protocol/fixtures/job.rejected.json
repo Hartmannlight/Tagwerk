@@ -1,0 +1,10 @@
+{
+  "t": "job.rejected",
+  "id": "m14",
+  "p": {
+    "jobId": "job_01",
+    "attemptId": "att_01",
+    "code": "busy",
+    "message": "printer busy"
+  }
+}

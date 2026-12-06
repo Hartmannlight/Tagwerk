@@ -1,0 +1,4 @@
+# Tagwerk node: device access for group `tagwerk` (spec 7.8, 12) – only supported devices.
+# Zebra (USB printer class, VID 0a5f): raw USB (nusb) and the usblp character device
+SUBSYSTEM=="usb", ATTR{idVendor}=="0a5f", MODE="0660", GROUP="tagwerk"
+SUBSYSTEM=="usbmisc", KERNEL=="lp[0-9]*", ATTRS{idVendor}=="0a5f", MODE="0660", GROUP="tagwerk"

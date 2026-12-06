@@ -1,0 +1,12 @@
+{
+  "t": "settings.values",
+  "id": "m23",
+  "re": "m0",
+  "p": {
+    "printerId": "prn_01",
+    "values": {
+      "darkness": 15
+    },
+    "at": "2026-12-05T10:00:02.000Z"
+  }
+}

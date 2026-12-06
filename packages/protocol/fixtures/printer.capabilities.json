@@ -1,0 +1,25 @@
+{
+  "t": "printer.capabilities",
+  "id": "m11",
+  "p": {
+    "printerId": "prn_01",
+    "capabilities": {
+      "dpi": 203,
+      "printWidthDots": 832,
+      "accepts": [
+        "raster",
+        "zpl"
+      ],
+      "mediaAlignment": "left",
+      "thermalTransfer": true,
+      "cutter": false,
+      "peeler": false,
+      "deviceConfirmation": false,
+      "statusQuery": true,
+      "odometer": false,
+      "battery": false
+    },
+    "settingsSchema": {},
+    "actions": []
+  }
+}

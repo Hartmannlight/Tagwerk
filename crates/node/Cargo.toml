@@ -1,0 +1,36 @@
+[package]
+name = "tagwerk-node"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tagwerk-node"
+path = "src/main.rs"
+
+[dependencies]
+tagwerk-protocol = { path = "../protocol" }
+tagwerk-drivers = { path = "../drivers" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+clap = { version = "4", features = ["derive", "env"] }
+toml = "0.8"
+flate2 = "1"
+fs2 = "0.4"
+anyhow = "1"
+ureq = { version = "2", features = ["json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+sha2 = "0.10"
+
+[features]
+default = ["ble"]
+ble = ["tagwerk-drivers/ble"]
+
+[dev-dependencies]
+tempfile = "3"

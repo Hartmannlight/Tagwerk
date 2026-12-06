@@ -1,0 +1,8 @@
+{
+  "t": "job.accepted",
+  "id": "m13",
+  "p": {
+    "jobId": "job_01",
+    "attemptId": "att_01"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "tagwerk",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "pnpm --filter @tagwerk/studio run build",
+    "typecheck": "pnpm -r run typecheck",
+    "test": "vitest run",
+    "golden:update": "cross-env GOLDEN_UPDATE=1 vitest run packages/render",
+    "seed": "pnpm --filter @tagwerk/hub run seed",
+    "format": "prettier --write .",
+    "dev:hub": "pnpm --filter @tagwerk/hub run dev",
+    "dev:studio": "pnpm --filter @tagwerk/studio run dev",
+    "test:docker": "docker build -f deploy/Dockerfile --target test -t tagwerk:test . && docker run --rm tagwerk:test",
+    "test:e2e": "sh deploy/e2e.sh"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "cross-env": "^10.0.0",
+    "prettier": "^3.6.0",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}
