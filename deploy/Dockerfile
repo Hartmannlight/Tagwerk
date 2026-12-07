@@ -4,6 +4,9 @@
 
 ARG NODE_IMAGE=node:24-bookworm-slim
 ARG RUST_IMAGE=rust:1-bookworm
+# where the tagwerk-node sidecar binary comes from: node-build (compile here) or node-prebuilt (release pipeline:
+# static musl binaries from deploy/node/build.sh, passed as `--build-context nodebin=dist/node`)
+ARG NODE_BIN_FROM=node-build
 
 # ---------------------------------------------------------------- tagwerk-node (Rust)
 FROM ${RUST_IMAGE} AS node-build
@@ -14,6 +17,13 @@ COPY packages/protocol/fixtures ./packages/protocol/fixtures
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release -p tagwerk-node && cp target/release/tagwerk-node /usr/local/bin/tagwerk-node
+
+# ---------------------------------------------------------------- tagwerk-node from release tarballs
+FROM ${NODE_IMAGE} AS node-prebuilt
+ARG TARGETARCH
+RUN --mount=from=nodebin,target=/dist set -eu;     case "$TARGETARCH" in amd64) T=x86_64-unknown-linux-musl ;; arm64) T=aarch64-unknown-linux-musl ;;       *) echo "no prebuilt node for $TARGETARCH" >&2; exit 1 ;; esac;     mkdir -p /tmp/n && tar -xzf /dist/tagwerk-node-*-$T.tar.gz -C /tmp/n --strip-components=1     && install -D -m 0755 /tmp/n/tagwerk-node /usr/local/bin/tagwerk-node
+
+FROM ${NODE_BIN_FROM} AS node-bin
 
 # ---------------------------------------------------------------- JS dependencies
 FROM ${NODE_IMAGE} AS deps
@@ -50,6 +60,8 @@ RUN --mount=type=cache,target=/pnpm/store pnpm install --frozen-lockfile --prod 
 
 # ---------------------------------------------------------------- runtime
 FROM ${NODE_IMAGE} AS runtime
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="Tagwerk Hub" org.opencontainers.image.version="${VERSION}" org.opencontainers.image.source="https://github.com/Hartmannlight/Tagwerk"
 RUN apt-get update \
  && apt-get install -y --no-install-recommends poppler-utils tini ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
@@ -59,7 +71,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=prod-deps /app ./
 COPY --from=studio /app/apps/studio/dist ./apps/studio/dist
-COPY --from=node-build /usr/local/bin/tagwerk-node /usr/local/bin/tagwerk-node
+COPY --from=node-bin /usr/local/bin/tagwerk-node /usr/local/bin/tagwerk-node
 ENV NODE_ENV=production \
     TAGWERK_DATA_DIR=/data \
     TAGWERK_HTTP_PORT=8080 \

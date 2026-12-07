@@ -1,4 +1,5 @@
 // Node WebSocket gateway (spec 7.3–7.5): session, discovery, status, job messages, settings/actions.
+import { readFileSync } from "node:fs";
 import type { WebSocket } from "ws";
 import {
   PROTOCOL_VERSION,
@@ -14,7 +15,8 @@ import type { JobService, Offer } from "../jobs/service.ts";
 import { identityKeyOf, type PrinterRow, type PrinterService } from "../printers/service.ts";
 import type { NodeRow, NodeService } from "./service.ts";
 
-export const HUB_VERSION = "0.1.0";
+/** one version for hub, node, protocol and API client (spec 13.6); set by deploy/release/set-version.sh */
+export const HUB_VERSION: string = (JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { version: string }).version;
 const PING_MS = 15_000;
 const DEAD_MS = 45_000;
 const HELLO_TIMEOUT_MS = 10_000;
@@ -110,11 +112,11 @@ export class NodeGateway {
       c.ws.send(
         encodeBinaryFrame(
           {
-            t: "job.page",
+            t: o.offer.kind === "raw" ? "job.raw" : "job.page",
             jobId: o.offer.jobId,
             attemptId: o.attemptId,
             hash: pg.hash,
-            encoding: "deflate-raw",
+            encoding: pg.encoding ?? "deflate-raw",
           },
           pg.data,
         ),

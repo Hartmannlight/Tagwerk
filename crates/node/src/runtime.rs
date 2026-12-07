@@ -103,7 +103,8 @@ impl Outbox {
 // Printer workers
 
 enum Cmd {
-    Print { offer: JobOffer, pages: Vec<MonoBitmap> },
+    /// `raw` is set for raw jobs (bytes sent unchanged, spec 8); `pages` is empty then
+    Print { offer: JobOffer, pages: Vec<MonoBitmap>, raw: Option<Vec<u8>> },
     Describe(oneshot::Sender<(Capabilities, proto::JsonMap, Vec<proto::ActionDescriptor>)>),
     ReadSettings { re: String },
     ApplySettings(proto::SettingsApply),
@@ -224,8 +225,8 @@ impl Worker {
 
     async fn handle(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Print { offer, pages } => {
-                self.print(offer, pages).await;
+            Cmd::Print { offer, pages, raw } => {
+                self.print(offer, pages, raw).await;
                 self.busy.store(false, Ordering::SeqCst);
                 self.report_status(false).await;
             }
@@ -269,7 +270,7 @@ impl Worker {
         }
     }
 
-    async fn print(&mut self, offer: JobOffer, pages: Vec<MonoBitmap>) {
+    async fn print(&mut self, offer: JobOffer, pages: Vec<MonoBitmap>, raw: Option<Vec<u8>>) {
         let job = JobRef { job_id: offer.job_id.clone(), attempt_id: offer.attempt_id.clone() };
         // printer must be reachable before we start; otherwise the offer is rejected (hub: dispatched → ready)
         match self.device.status().await {
@@ -308,7 +309,10 @@ impl Worker {
         }
         self.out.send(Message::JobStarted(job.clone()));
         let payload = PrintPayload {
-            kind: PrintKind::Raster { dpi: offer.dpi, pages, sequence: offer.sequence.iter().map(|&i| i as usize).collect() },
+            kind: match raw {
+                Some(bytes) => PrintKind::Raw { bytes },
+                None => PrintKind::Raster { dpi: offer.dpi, pages, sequence: offer.sequence.iter().map(|&i| i as usize).collect() },
+            },
             job_settings: offer.job_settings.clone(),
         };
         let sink = JobSink { out: self.out.clone(), inflight: self.inflight.clone(), report: Mutex::new(report) };
@@ -630,8 +634,13 @@ impl Node {
             self.out.send(reject(RejectCode::Busy, "Drucker druckt bereits"));
             return;
         }
-        if offer.kind != proto::JobKind::Raster {
-            self.out.send(reject(RejectCode::Unsupported, "Raw-Jobs werden von diesem Drucker nicht unterstützt"));
+        if offer.kind == proto::JobKind::Raw {
+            // the driver decides whether it takes raw bytes (Zebra, virtual); exactly one identity payload follows
+            if offer.pages.len() != 1 {
+                self.out.send(reject(RejectCode::InvalidPayload, "Raw-Job braucht genau einen Datenblock"));
+                return;
+            }
+            self.pending.insert(offer.attempt_id.clone(), PendingOffer { offer, pages: HashMap::new() });
             return;
         }
         let caps = h.caps.lock().unwrap().clone();
@@ -664,6 +673,22 @@ impl Node {
         };
         let reject = |p: &PendingOffer, msg: String| Message::JobRejected(JobRejected { job_id: p.offer.job_id.clone(), attempt_id: p.offer.attempt_id.clone(), code: RejectCode::InvalidPayload, message: msg });
         let hash = header.hash.clone().unwrap_or_default();
+        if p.offer.kind == proto::JobKind::Raw {
+            let p = self.pending.remove(&header.attempt_id).unwrap();
+            let ok = header.t == "job.raw" && header.encoding == "identity" && p.offer.pages[0].hash == hash && hex_sha256(payload) == hash;
+            if !ok {
+                self.out.send(reject(&p, "Raw-Daten passen nicht zum Angebot (Typ, Kodierung oder Prüfsumme)".into()));
+                return;
+            }
+            let Some(h) = self.printers.get(&p.offer.printer_id) else { return };
+            h.busy.store(true, Ordering::SeqCst);
+            self.out.send(Message::JobAccepted(JobRef { job_id: p.offer.job_id.clone(), attempt_id: p.offer.attempt_id.clone() }));
+            if h.tx.try_send(Cmd::Print { offer: p.offer.clone(), pages: vec![], raw: Some(payload.to_vec()) }).is_err() {
+                h.busy.store(false, Ordering::SeqCst);
+                self.out.send(Message::JobRejected(JobRejected { job_id: p.offer.job_id, attempt_id: p.offer.attempt_id, code: RejectCode::Busy, message: "Worker ausgelastet".into() }));
+            }
+            return;
+        }
         let Some(meta) = p.offer.pages.iter().find(|x| x.hash == hash) else {
             let m = reject(p, format!("unbekannte Seite {hash}"));
             self.pending.remove(&header.attempt_id);
@@ -700,7 +725,7 @@ impl Node {
             let Some(h) = self.printers.get(&p.offer.printer_id) else { return };
             h.busy.store(true, Ordering::SeqCst);
             self.out.send(Message::JobAccepted(JobRef { job_id: p.offer.job_id.clone(), attempt_id: p.offer.attempt_id.clone() }));
-            if h.tx.try_send(Cmd::Print { offer: p.offer.clone(), pages }).is_err() {
+            if h.tx.try_send(Cmd::Print { offer: p.offer.clone(), pages, raw: None }).is_err() {
                 h.busy.store(false, Ordering::SeqCst);
                 self.out.send(Message::JobRejected(JobRejected { job_id: p.offer.job_id, attempt_id: p.offer.attempt_id, code: RejectCode::Busy, message: "Worker ausgelastet".into() }));
             }
@@ -821,4 +846,9 @@ impl Node {
 /// JSON summary of a device for `discover`/`status` CLI output.
 pub fn describe_json(d: &Discovered, caps: &Capabilities, status: Option<&proto::PrinterStatus>) -> serde_json::Value {
     json!({ "localId": d.local_id, "driver": d.driver, "model": d.model, "serial": d.serial, "connection": d.connection, "capabilities": caps, "status": status })
+}
+
+fn hex_sha256(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }

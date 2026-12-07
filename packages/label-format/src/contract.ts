@@ -20,7 +20,12 @@ export function sha256Hex(input: string | Uint8Array): string {
 export function contractHash(fields: FieldDef[]): string {
   const list = [...fields]
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
-    .map((f) => [f.key, f.type, f.required, f.options ? f.options.map((o) => o.value) : null]);
+    .map((f) => {
+      const sig: unknown[] = [f.key, f.type, f.required, f.options ? f.options.map((o) => o.value) : null];
+      // lists (D-171) also carry their element contract; other fields keep their pre-list hash
+      if (f.type === "list") sig.push(contractHash(f.itemFields ?? []));
+      return sig;
+    });
   return sha256Hex(canonicalJson(list));
 }
 
@@ -39,7 +44,14 @@ export function diffContract(before: FieldDef[], after: FieldDef[]): ContractCha
   const a = new Map(after.map((f) => [f.key, f]));
   const added = [...a.keys()].filter((k) => !b.has(k));
   const removed = [...b.keys()].filter((k) => !a.has(k));
-  const typeChanged = [...a.keys()].filter((k) => b.has(k) && b.get(k)!.type !== a.get(k)!.type);
+  const typeChanged = [...a.keys()].filter((k) => {
+    const x = b.get(k);
+    const y = a.get(k)!;
+    if (!x) return false;
+    if (x.type !== y.type) return true;
+    // a list whose elements changed incompatibly counts like a type change
+    return y.type === "list" && diffContract(x.itemFields ?? [], y.itemFields ?? []).breaking;
+  });
   const newlyRequired = [...a.values()].filter((f) => f.required && (!b.has(f.key) || !b.get(f.key)!.required)).map((f) => f.key);
   return {
     changed: contractHash(before) !== contractHash(after),
@@ -105,6 +117,13 @@ export function fieldsJsonSchema(fields: FieldDef[]): Record<string, unknown> {
       case "rows":
         s = { type: "array", items: { type: "array", items: { type: "string" } } };
         break;
+      case "list": {
+        const { $schema: _s, ...item } = fieldsJsonSchema(f.itemFields ?? []);
+        s = { type: "array", items: item };
+        if (f.min !== undefined) s.minItems = f.min;
+        if (f.max !== undefined) s.maxItems = f.max;
+        break;
+      }
       default:
         s = {};
     }

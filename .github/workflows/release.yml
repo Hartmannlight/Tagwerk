@@ -1,0 +1,140 @@
+# Release (spec 13.6): a tag vX.Y.Z builds
+#   - node tarballs and .debs for x86_64, aarch64, armv7 and armv6 (Raspberry Pi incl. Pi Zero/1), install.sh
+#   - ghcr.io/<owner>/tagwerk       hub image, linux/amd64 + linux/arm64 (Pi 4/5 with 64-bit OS)
+#   - ghcr.io/<owner>/tagwerk-node  node image, linux/amd64, arm64, arm/v7, arm/v6 (every Raspberry Pi)
+#   - a GitHub release with the changelog from Conventional Commits and all files.
+name: Release
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "existing tag to (re)build, e.g. v0.2.0"
+        required: true
+permissions:
+  contents: write
+  packages: write
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - id: v
+        run: |
+          V="${TAG#v}"
+          sh deploy/release/check-version.sh "$V"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: hub tests
+        run: |
+          docker buildx build --load -f deploy/Dockerfile --target test -t tagwerk:test \
+            --cache-from type=gha,scope=test .
+          docker run --rm tagwerk:test
+
+  node:
+    needs: verify
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: static musl builds, tarballs, .debs
+        run: sh deploy/node/build.sh x86_64 aarch64 armv7 armv6
+      - uses: actions/upload-artifact@v4
+        with:
+          name: node
+          path: dist/node/*
+
+  images:
+    needs: [verify, node]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: node
+          path: dist/node
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: names
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          V=${{ needs.verify.outputs.version }}
+          MINOR=${V%.*}
+          LATEST=$(echo "$V" | grep -q -- - && echo "" || echo latest)
+          for img in tagwerk tagwerk-node; do
+            T="ghcr.io/$OWNER/$img:$V,ghcr.io/$OWNER/$img:$MINOR"
+            [ -n "$LATEST" ] && T="$T,ghcr.io/$OWNER/$img:latest"
+            echo "${img//-/_}=$T" >> "$GITHUB_OUTPUT"
+          done
+      - name: hub image (amd64, arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          target: runtime
+          platforms: linux/amd64,linux/arm64
+          build-contexts: nodebin=dist/node
+          build-args: |
+            NODE_BIN_FROM=node-prebuilt
+            VERSION=${{ needs.verify.outputs.version }}
+          tags: ${{ steps.names.outputs.tagwerk }}
+          cache-from: type=gha,scope=hub
+          cache-to: type=gha,mode=max,scope=hub
+          push: true
+      - name: node image (amd64, arm64, arm/v7, arm/v6)
+        uses: docker/build-push-action@v6
+        with:
+          context: deploy/node
+          file: deploy/node/Dockerfile
+          platforms: linux/amd64,linux/arm64,linux/arm/v7,linux/arm/v6
+          build-contexts: nodebin=dist/node
+          build-args: VERSION=${{ needs.verify.outputs.version }}
+          tags: ${{ steps.names.outputs.tagwerk_node }}
+          push: true
+
+  release:
+    needs: [verify, node, images]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: node
+          path: dist/node
+      - name: changelog, checksums
+        run: |
+          sh deploy/release/changelog.sh "$TAG" > notes.md
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          cat >> notes.md <<NOTES
+          ### Installation
+          - Hub: \`docker pull ghcr.io/$OWNER/tagwerk:${TAG#v}\`
+          - Node (Raspberry Pi und andere Linux-Rechner): \`sudo dpkg -i tagwerk-node_${TAG#v}_<arch>.deb\` (arm64, armhf, amd64)
+            oder \`sudo sh install.sh tagwerk-node-${TAG#v}-<target>.tar.gz\`; als Container: \`ghcr.io/$OWNER/tagwerk-node:${TAG#v}\`
+          NOTES
+          cp deploy/node/install.sh dist/node/install.sh
+          (cd dist/node && sha256sum * > SHA256SUMS)
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PRE=$(echo "$TAG" | grep -q -- - && echo --prerelease || true)
+          gh release view "$TAG" >/dev/null 2>&1 && gh release upload "$TAG" dist/node/* --clobber \
+            || gh release create "$TAG" dist/node/* --title "Tagwerk ${TAG#v}" --notes-file notes.md $PRE --verify-tag

@@ -45,6 +45,13 @@ export function templateRoutes(app: FastifyInstance, hub: Hub) {
     },
   );
 
+  // API keys that used the template recently: shown in the studio's contract warning before saving
+  r.get("/templates/:id/clients", { schema: { tags: ["templates"], params: Id } }, async (req) => {
+    need(req, "templates:write");
+    const t = hub.templates.get(req.params.id);
+    if (!t) throw notFound("Vorlage");
+    return { items: hub.templates.clients(t.id), days: 90 };
+  });
   r.get("/templates/:id", { schema: { tags: ["templates"], params: Id } }, async (req) => {
     need(req, "templates:read");
     const t = hub.templates.get(req.params.id);

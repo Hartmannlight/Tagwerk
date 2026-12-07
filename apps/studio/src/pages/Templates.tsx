@@ -189,7 +189,7 @@ export function TemplatesPage() {
 
 // ================================================================================================ detail
 
-interface TemplateDetailDto extends TemplateMetaDto {
+export interface TemplateDetailDto extends TemplateMetaDto {
   version: number;
   document: LabelDocument;
   contractHash: string;
@@ -266,7 +266,87 @@ function PreviewImage({ page, cssWidth, label }: { page?: { width: number; heigh
 
 // ------------------------------------------------------------------------------------------------ print form
 
-function FieldInput({ f, value, onChange }: { f: FieldDef; value: unknown; onChange(v: unknown): void }) {
+/** D-171: a list field as a small table – one row per entry, one column per item field; paste from a spreadsheet. */
+function ListInput({ f, value, onChange }: { f: FieldDef; value: unknown; onChange(v: unknown): void }) {
+  const { t } = useTranslation();
+  const cols = f.itemFields ?? [];
+  const rows = Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
+  const [paste, setPaste] = useState<string | null>(null);
+  const set = (next: Record<string, unknown>[]) => onChange(next.length ? next : undefined);
+  return (
+    <div className="space-y-1" data-testid={`list-${f.key}`}>
+      {rows.length > 0 && (
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-left text-zinc-500">
+              <th className="w-6" />
+              {cols.map((c) => (
+                <th key={c.key} className="px-1 font-normal">
+                  {c.label}
+                  {c.required && <span className="text-red-600"> *</span>}
+                </th>
+              ))}
+              <th className="w-6" />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, i) => (
+              <tr key={i}>
+                <td className="pr-1 text-right text-zinc-400">{i + 1}</td>
+                {cols.map((c) => (
+                  <td key={c.key} className="px-0.5 py-0.5">
+                    <FieldInput
+                      f={{ ...c, key: `${f.key}-${i}-${c.key}`, label: `${f.label} ${i + 1} ${c.label}` }}
+                      value={row[c.key]}
+                      onChange={(v) => set(rows.map((r, j) => (j === i ? { ...r, [c.key]: v } : r)))}
+                    />
+                  </td>
+                ))}
+                <td>
+                  <button type="button" className="px-1 text-red-600" aria-label={`${t("jobs.listRemove")} ${i + 1}`} onClick={() => set(rows.filter((_, j) => j !== i))}>
+                    ×
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="flex flex-wrap gap-2 text-xs">
+        <Button type="button" onClick={() => set([...rows, Object.fromEntries(cols.filter((c) => c.default !== undefined).map((c) => [c.key, c.default]))])}>
+          <Plus size={13} /> {t("jobs.listAdd")}
+        </Button>
+        <button type="button" className="text-blue-700 hover:underline dark:text-blue-300" onClick={() => setPaste(paste === null ? "" : null)}>
+          {t("jobs.listPaste")}
+        </button>
+      </div>
+      {paste !== null && (
+        <div className="space-y-1">
+          <p className="text-[11px] text-zinc-500">{t("jobs.listPasteHint", { cols: cols.map((c) => c.label).join(", ") })}</p>
+          <textarea
+            aria-label={t("jobs.listPaste")}
+            className="w-full rounded-md border border-zinc-300 px-2 py-1 font-mono text-xs dark:border-zinc-700 dark:bg-zinc-900"
+            rows={4}
+            value={paste}
+            onChange={(e) => setPaste(e.target.value)}
+          />
+          <Button
+            type="button"
+            onClick={() => {
+              const parsed = parseTable(paste).map((r) => Object.fromEntries(cols.map((c, j) => [c.key, r[j] ?? ""]).filter(([, v]) => v !== "")));
+              set([...rows, ...parsed]);
+              setPaste(null);
+            }}
+          >
+            {t("jobs.listApply")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function FieldInput({ f, value, onChange }: { f: FieldDef; value: unknown; onChange(v: unknown): void }) {
   const id = `f-${f.key}`;
   const common = { id, "aria-label": f.label, placeholder: f.placeholder };
   switch (f.type) {
@@ -305,6 +385,8 @@ function FieldInput({ f, value, onChange }: { f: FieldDef; value: unknown; onCha
           }}
         />
       );
+    case "list":
+      return <ListInput f={f} value={value} onChange={onChange} />;
     case "rows":
       return <textarea {...common} className="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs dark:border-zinc-700 dark:bg-zinc-900" rows={4} value={Array.isArray(value) ? (value as string[][]).map((r) => r.join("\t")).join("\n") : ""} onChange={(e) => onChange(parseTable(e.target.value))} />;
     default:

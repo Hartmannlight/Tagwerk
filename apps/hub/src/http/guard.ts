@@ -18,6 +18,22 @@ declare module "fastify" {
 
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 
+// spec 6.2: requests per minute and API key, fixed one-minute windows (in memory; resets with the hub)
+const windows = new Map<string, { start: number; count: number }>();
+function rateLimit(keyId: string, perMinute: number) {
+  const now = Date.now();
+  let w = windows.get(keyId);
+  if (!w || now - w.start >= 60_000) {
+    w = { start: now, count: 0 };
+    windows.set(keyId, w);
+    if (windows.size > 10_000) for (const [k, v] of windows) if (now - v.start >= 60_000) windows.delete(k);
+  }
+  if (++w.count > perMinute) {
+    const retry = Math.max(1, Math.ceil((w.start + 60_000 - now) / 1000));
+    throw new AppError(429, "rate_limited", `Zu viele Anfragen (max. ${perMinute}/min)`, { headers: { "Retry-After": String(retry) } });
+  }
+}
+
 export function authenticate(hub: Hub, req: FastifyRequest, isPublic = false): void {
   const auth = req.headers.authorization;
   if (auth?.startsWith("Bearer ")) {
@@ -27,6 +43,7 @@ export function authenticate(hub: Hub, req: FastifyRequest, isPublic = false): v
       if (isPublic) return;
       throw new AppError(401, "invalid_token", "API-Key ungültig");
     }
+    rateLimit(p.id, hub.settings.get().apiKeyRateLimitPerMinute);
     req.principal = p;
     req.viaCookie = false;
     return;

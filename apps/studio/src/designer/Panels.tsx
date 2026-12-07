@@ -205,14 +205,75 @@ function LayerRow({
 
 // ------------------------------------------------------------------------------------------------ fields
 
-const FIELD_TYPES: FieldType[] = ["text", "multiline", "number", "integer", "boolean", "date", "datetime", "enum", "image", "url", "rows"];
+const FIELD_TYPES: FieldType[] = ["text", "multiline", "number", "integer", "boolean", "date", "datetime", "enum", "image", "url", "rows", "list"];
+const ITEM_TYPES: FieldType[] = ["text", "multiline", "number", "integer", "boolean", "date", "url"];
+
+/** D-171: the fields of one entry of a list field; renaming rewrites {{item.old}} in the pages. */
+function ItemFieldsEditor({ field }: { field: FieldDef }) {
+  const { t } = useTranslation();
+  const apply = useDesigner((s) => s.apply);
+  const items = field.itemFields ?? [];
+  const edit = (fn: (list: FieldDef[], d: LabelDocument) => void) =>
+    apply((d) => {
+      const f = d.fields.find((x) => x.key === field.key);
+      if (!f) return;
+      f.itemFields ??= [];
+      fn(f.itemFields, d);
+    });
+  const rename = (from: string, to: string) => {
+    if (!/^[a-z][a-z0-9_]{0,63}$/.test(to) || items.some((i) => i.key === to)) return;
+    edit((list, d) => {
+      list.find((i) => i.key === from)!.key = to;
+      const re = new RegExp(`(\\{\\{\\s*item\\.)${from}(?![\\w])`, "g");
+      d.pages = JSON.parse(JSON.stringify(d.pages).replace(re, `$1${to}`)) as LabelDocument["pages"];
+    });
+  };
+  return (
+    <div className="space-y-1 rounded bg-violet-50 p-1.5 dark:bg-violet-950/40" data-testid="item-fields-editor">
+      <div className="font-medium text-violet-900 dark:text-violet-200">{t("des.itemFields")}</div>
+      {items.map((it, i) => (
+        <div key={it.key} className="grid grid-cols-[1fr_1fr_auto] items-center gap-1">
+          <input
+            className="min-w-0 rounded border border-zinc-300 px-1 py-0.5 font-mono dark:border-zinc-700 dark:bg-zinc-900"
+            defaultValue={it.key}
+            aria-label={`${t("des.key")} ${i + 1}`}
+            onBlur={(e) => rename(it.key, e.target.value.trim())}
+          />
+          <Sel ariaLabel={`${t("des.fieldType")} ${i + 1}`} value={it.type} options={ITEM_TYPES} onChange={(v) => edit((list) => void (list[i]!.type = v))} />
+          <button type="button" className="text-red-600" aria-label={t("des.deleteField")} onClick={() => edit((list) => void list.splice(i, 1))}>
+            <Trash2 size={12} />
+          </button>
+          <div className="col-span-3 grid grid-cols-[1fr_auto] items-center gap-1 pl-1">
+            <Txt value={it.label} placeholder={t("des.label")} onChange={(v) => edit((list) => void (list[i]!.label = v || list[i]!.key))} />
+            <Check checked={it.required} label="*" onChange={(v) => edit((list) => void (list[i]!.required = v))} />
+          </div>
+        </div>
+      ))}
+      <button
+        type="button"
+        className="flex items-center gap-1 text-violet-800 hover:underline dark:text-violet-300"
+        onClick={() =>
+          edit((list) => {
+            let key = "wert";
+            for (let n = 2; list.some((x) => x.key === key); n++) key = `wert${n}`;
+            list.push({ key, label: key, type: "text", required: false });
+          })
+        }
+      >
+        <Plus size={12} /> {t("des.addItemField")}
+      </button>
+    </div>
+  );
+}
 
 export function FieldsPanel() {
   const { t } = useTranslation();
   const doc = useDesigner((s) => s.doc);
   const apply = useDesigner((s) => s.apply);
   const [open, setOpen] = useState<string | null>(null);
-  const used = new Set(referencedFields(JSON.stringify(doc.pages)));
+  const pagesJson = JSON.stringify(doc.pages);
+  // a list field is "used" by the repeat frame that names it (D-171)
+  const used = new Set([...referencedFields(pagesJson), ...[...pagesJson.matchAll(/"repeat":\{"field":"([^"]+)"/g)].map((m) => m[1]!)]);
   const setField = (key: string, patch: Partial<FieldDef>) =>
     apply((d) => {
       const f = d.fields.find((x) => x.key === key);
@@ -232,10 +293,20 @@ export function FieldsPanel() {
   };
   return (
     <div className="space-y-1 p-2 text-xs">
+      <div className="mb-2 rounded-md bg-blue-50 p-2 text-blue-900 dark:bg-blue-950/40 dark:text-blue-200" data-testid="fields-intro">
+        <p className="font-medium">{t("des.fieldsIntroTitle")}</p>
+        <p className="mt-0.5 text-[11px]">{t("des.fieldsIntro")}</p>
+        <ol className="mt-1 list-decimal pl-4 text-[11px]">
+          <li>{t("des.fieldsStep1")}</li>
+          <li>{t("des.fieldsStep2")}</li>
+          <li>{t("des.fieldsStep3")}</li>
+        </ol>
+      </div>
       {doc.fields.map((f) => (
         <div key={f.key} className="rounded border border-zinc-200 dark:border-zinc-800">
           <button type="button" className="flex w-full items-center gap-1 px-2 py-1 text-left" onClick={() => setOpen(open === f.key ? null : f.key)}>
-            <span className="font-mono">{f.key}</span>
+            <span className="truncate font-medium">{f.label || f.key}</span>
+            <span className="truncate font-mono text-zinc-400">{`{{${f.key}}}`}</span>
             {f.required && <span className="text-red-600">*</span>}
             <span className="ml-auto text-zinc-400">{f.type}</span>
             {!used.has(f.key) && <span className="text-amber-600" title={t("des.unusedField")}>•</span>}
@@ -246,13 +317,29 @@ export function FieldsPanel() {
                 <input className="w-full rounded border border-zinc-300 px-1.5 py-1 font-mono dark:border-zinc-700 dark:bg-zinc-900" defaultValue={f.key} aria-label={t("des.key")} onBlur={(e) => rename(f.key, e.target.value.trim())} />
               </Row>
               <Row label={t("des.label")}><Txt value={f.label} onChange={(v) => setField(f.key, { label: v })} /></Row>
-              <Row label={t("des.fieldType")}><Sel value={f.type} options={FIELD_TYPES} onChange={(v) => setField(f.key, { type: v, options: v === "enum" ? (f.options ?? [{ value: "a", label: "A" }]) : undefined })} /></Row>
+              <Row label={t("des.fieldType")}><Sel value={f.type} options={FIELD_TYPES} onChange={(v) =>
+                    setField(f.key, {
+                      type: v,
+                      options: v === "enum" ? (f.options ?? [{ value: "a", label: "A" }]) : undefined,
+                      itemFields: v === "list" ? (f.itemFields ?? [{ key: "name", label: "Name", type: "text", required: false }]) : undefined,
+                      ...(v === "list" ? { sample: undefined, default: undefined } : {}),
+                    })
+                  } /></Row>
               <Check checked={f.required} label={t("des.required")} onChange={(v) => setField(f.key, { required: v })} />
-              {f.type !== "image" && f.type !== "rows" && f.type !== "boolean" && (
+              {f.type === "list" && (
+                <>
+                  <ItemFieldsEditor field={f} />
+                  <div className="pair grid grid-cols-2 gap-1.5">
+                    <Row label="Min"><Num value={f.min} step={1} min={0} onChange={(v) => setField(f.key, { min: v })} /></Row>
+                    <Row label="Max"><Num value={f.max} step={1} min={1} onChange={(v) => setField(f.key, { max: v })} /></Row>
+                  </div>
+                </>
+              )}
+              {f.type !== "image" && f.type !== "rows" && f.type !== "boolean" && f.type !== "list" && (
                 <Row label={t("des.sample")}><Txt value={String(f.sample ?? "")} onChange={(v) => setField(f.key, { sample: v === "" ? undefined : f.type === "number" || f.type === "integer" ? Number(v) : v })} /></Row>
               )}
               {f.type === "boolean" && <Check checked={f.sample === true} label={t("des.sample")} onChange={(v) => setField(f.key, { sample: v })} />}
-              <Row label={t("des.default")}><Txt value={f.default === undefined ? "" : String(f.default)} onChange={(v) => setField(f.key, { default: v === "" ? undefined : v })} /></Row>
+              {f.type !== "list" && <Row label={t("des.default")}><Txt value={f.default === undefined ? "" : String(f.default)} onChange={(v) => setField(f.key, { default: v === "" ? undefined : v })} /></Row>}
               {f.type === "enum" && (
                 <Row label={t("des.options")}>
                   <Txt value={(f.options ?? []).map((o) => (o.label !== o.value ? `${o.value}=${o.label}` : o.value)).join(", ")} onChange={(v) => setField(f.key, { options: v.split(",").map((s) => s.trim()).filter(Boolean).map((s) => { const [val, lab] = s.split("="); return { value: val!.trim(), label: (lab ?? val!).trim() }; }) })} />
@@ -467,6 +554,9 @@ export function CableFlagWizard({ open, onClose }: { open: boolean; onClose(): v
   const [allowance, setAllowance] = useState<number | undefined>(1);
   const [axis, setAxis] = useState<"horizontal" | "vertical">("horizontal");
   const [guides, setGuides] = useState(true);
+  const [lines, setLines] = useState(1);
+  const [rotate, setRotate] = useState(false);
+  const [upsideDown, setUpsideDown] = useState(true);
   const w = doc.size.mode === "fixed" ? doc.size.widthMm : doc.size.designWidthMm;
   const h = doc.size.mode === "fixed" ? doc.size.heightMm : doc.size.designHeightMm;
   const L = axis === "horizontal" ? w : h;
@@ -477,21 +567,54 @@ export function CableFlagWizard({ open, onClose }: { open: boolean; onClose(): v
   const insert = () => {
     useDesigner.getState().apply((doc2) => {
       const root = doc2.pages[useDesigner.getState().pageIdx]!.root;
-      const fieldText = doc2.fields[0] ? `{{${doc2.fields[0].key}}}` : "Kabel";
+      // one field per line (user feedback: several lines, filled in when printing)
+      const keys: string[] = [];
+      if (lines === 1) {
+        const k = doc2.fields[0]?.key;
+        if (k) keys.push(k);
+        else {
+          doc2.fields.push({ key: "text", label: "Text", type: "multiline", required: false, sample: "NAS" });
+          keys.push("text");
+        }
+      } else {
+        for (let i = 1; i <= lines; i++) {
+          let k = `zeile_${i}`;
+          for (let j = 2; doc2.fields.some((f) => f.key === k); j++) k = `zeile_${i}_${j}`;
+          doc2.fields.push({ key: k, label: t("des.lineN", { n: i }), type: "text", required: false, sample: i === 1 ? "NAS" : `Port ${i}` });
+          keys.push(k);
+        }
+      }
+      const texts: LabelNode[] = keys.map((k, i) => ({
+        id: freshId(doc2, "text"),
+        type: "text",
+        content: `{{${k}}}`,
+        style: { sizeMm: 4, ...(i === 0 && lines > 1 ? { font: { family: "Inter", weight: 700 } } : {}) },
+        alignH: "center",
+        alignV: "middle",
+        fit: { mode: "both", minSizeMm: 1.2, maxSizeMm: 8 },
+        flex: { grow: 1, shrink: 1, basis: 0 },
+      }) as LabelNode);
+      // turned text: the lines sit in a frame that is rotated as a whole, so their order stays readable
+      const content: LabelNode = rotate
+        ? { id: freshId(doc2, "frame"), type: "frame", rotation: 90, layout: { mode: "flow", direction: "column", gap: 0.3, align: "stretch" }, flex: { grow: 1, shrink: 1, basis: 0 }, children: texts }
+        : texts.length === 1
+          ? texts[0]!
+          : { id: freshId(doc2, "frame"), type: "frame", layout: { mode: "flow", direction: "column", gap: 0.3, align: "stretch" }, flex: { grow: 1, shrink: 1, basis: 0 }, children: texts };
       const flag: CableFlagNode = {
         id: freshId(doc2, "cableFlag"),
         type: "cableFlag",
         cableDiameterMm: d ?? 6,
         wrapAllowanceMm: allowance,
         axis,
+        faceBRotation: upsideDown ? 180 : 0,
         wrapGuides: guides || undefined,
         flex: { grow: 1 },
         face: {
           id: freshId(doc2, "frame"),
           type: "frame",
           padding: 1,
-          layout: { mode: "flow", direction: "column", justify: "center" },
-          children: [{ id: freshId(doc2, "text"), type: "text", content: fieldText, style: { sizeMm: 4 }, alignH: "center", fit: { mode: "both", minSizeMm: 1.5, maxSizeMm: 8 }, flex: { grow: 1 } }],
+          layout: { mode: "flow", direction: "column", justify: "center", align: "stretch" },
+          children: [content],
         },
       };
       placeFor(flag, root.layout.mode, root.layout.mode === "absolute" ? { x: 0, y: 0, w, h } : null);
@@ -507,14 +630,17 @@ export function CableFlagWizard({ open, onClose }: { open: boolean; onClose(): v
           <Row label={t("des.allowance")}><Num value={allowance} suffix="mm" onChange={setAllowance} /></Row>
           <Row label={t("des.axis")}><Sel value={axis} options={[["horizontal", t("des.alongWidth")], ["vertical", t("des.alongHeight")]]} onChange={(v) => setAxis(v as "horizontal" | "vertical")} /></Row>
           <Check checked={guides} label={t("des.wrapGuides")} onChange={setGuides} />
+          <Row label={t("des.flagLines")}><Sel value={String(lines)} options={["1", "2", "3", "4"]} onChange={(v) => setLines(Number(v))} /></Row>
+          <Check checked={rotate} label={t("des.flagRotate")} onChange={setRotate} />
+          <Check checked={upsideDown} label={t("des.flagUpsideDown")} onChange={setUpsideDown} />
         </div>
         <svg width={w * sx + 2} height={h * sx + 2} className="mx-auto block" role="img" aria-label={t("des.cableWizard")}>
           <rect x={1} y={1} width={w * sx} height={h * sx} fill="white" stroke="#444" />
           {axis === "horizontal" ? (
             <>
               <rect x={1 + Math.max(0, face) * sx} y={1} width={Math.min(wrap, w) * sx} height={h * sx} fill="#e5e7eb" />
-              <text x={1 + (Math.max(0, face) / 2) * sx} y={h * sx / 2} textAnchor="middle" fontSize={12}>A</text>
-              <text x={1 + (L - Math.max(0, face) / 2) * sx} y={h * sx / 2} textAnchor="middle" fontSize={12} transform={`rotate(180 ${1 + (L - Math.max(0, face) / 2) * sx} ${h * sx / 2 - 4})`}>A</text>
+              <text x={1 + (Math.max(0, face) / 2) * sx} y={h * sx / 2} textAnchor="middle" fontSize={12} transform={rotate ? `rotate(90 ${1 + (Math.max(0, face) / 2) * sx} ${h * sx / 2 - 4})` : undefined}>A</text>
+              <text x={1 + (L - Math.max(0, face) / 2) * sx} y={h * sx / 2} textAnchor="middle" fontSize={12} transform={`rotate(${(upsideDown ? 180 : 0) + (rotate ? 90 : 0)} ${1 + (L - Math.max(0, face) / 2) * sx} ${h * sx / 2 - 4})`}>A</text>
             </>
           ) : (
             <>

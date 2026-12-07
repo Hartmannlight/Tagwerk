@@ -51,9 +51,11 @@ Zustandsändernde Requests mit Session-Cookie MÜSSEN Header `X-Tagwerk-CSRF: 1`
 | Methode | Pfad | Beschreibung |
 |---|---|---|
 | POST | `/print` | Job anlegen (Body unten) → `201 Job` |
+| POST | `/print/batch` | Etiketten-Satz (D-169): `{ title?, items: PrintBody[1..100], confirmWarnings? }` → `201 Batch`; `Idempotency-Key` wie bei `/print` (Wiederholung → `200`, anderer Inhalt → `409`). Alle Einträge werden vorab geprüft; ein ungültiger Eintrag → `422 batch_invalid` mit `items: [{ index, code, message, details }]` und `errors[].path = "items[i]"`, kein Job entsteht. Jeder Eintrag wird ein eigener Job (`batchId`, `batchIndex`, Titel `"<title> · i/n"`); auf einem Drucker werden die Jobs eines Satzes in Eintragsreihenfolge gedruckt (ein späterer Job wartet, solange ein früherer `held`/`queued`/`rendering`/`ready` ist) |
 | POST | `/print/raster` | multipart: Datei(en) PDF/PNG/JPEG/WebP + JSON-Teil `{ printer|target, copies, policy, dither }` |
 | POST | `/print/raw` | `{ printer, zpl, copies? }` (Scope `print:raw`) |
 | POST | `/render` | gleiche Eingabe wie `/print` ohne Drucker-Pflicht → `{ labels: [{ png (base64) | url }], diagnostics, resolvedSize }`; `?format=png` liefert direkt das erste Etikett als `image/png`, `?format=pdf` alle Etiketten als PDF in echter Größe |
+| POST | `/render/batch` | `{ items: RenderBody[1..100] }` → `{ items: [{ labels, diagnostics, resolvedSize, dpi }] }`; `?format=pdf` alle Etiketten aller Einträge als ein PDF in echter Größe (jede Seite in ihrer eigenen Größe). Fehler wie `/print/batch` (`422 batch_invalid`) |
 | POST | `/render/zpl` | `{ zpl, printer?, widthMm?, heightMm?, dpi? }` → `{ labels: [{ png (base64) }], truncated }` über labelize (4.10); Größe/dpi aus dem Drucker (eingelegte Rolle), sonst aus der Anfrage, sonst 50 × 30 mm / 203 dpi. Ohne `TAGWERK_LABELIZE_URL`: `503 zpl_preview_unavailable`; labelize nicht erreichbar: `502 zpl_preview_failed`; Parse-Fehler: `422 zpl_invalid` |
 | POST | `/validate` | `{ document?, template?, data? }` → `{ diagnostics }` |
 
@@ -90,6 +92,11 @@ Antwort `Job`: `{ id, state, holdReason?, holdDetails?, printer: { id, name }, l
 | POST | `/jobs/{id}/cancel` | |
 | POST | `/jobs/{id}/retry` | nur `failed` |
 | POST | `/jobs/{id}/reprint` | `{ confirm: true, fromLabel?, printer? }` → neuer Job |
+| GET | `/batches` | Etiketten-Sätze, neueste zuerst; `q` (Titel/ID), `mine`, `limit`, `cursor`. Ohne `jobs:manage` nur eigene |
+| GET | `/batches/{id}` | `Batch`: `{ id, title, source, createdAt, finishedAt, reprintOf, state: active\|held\|completed\|finished_with_errors, jobCount, labelCount, labelsDone, counts, jobs }` |
+| POST | `/batches/{id}/release` | `{ policy?, confirm: true }` gibt alle angehaltenen Jobs frei → `{ released, failed, batch }` |
+| POST | `/batches/{id}/cancel` | bricht alle noch nicht druckenden Jobs ab (letzter zuerst) → `{ canceled, batch }` |
+| POST | `/batches/{id}/reprint` | `{ confirm: true }` → neuer Satz aus den Artefakten (`source: reprint`, `reprintOf`); Jobs ohne Artefakt in `skipped`. Nur wenn alle Jobs final sind |
 
 ### Vorlagen, Bausteine, Assets
 | Methode | Pfad | Beschreibung |
@@ -99,6 +106,7 @@ Antwort `Job`: `{ id, state, holdReason?, holdDetails?, printer: { id, name }, l
 | GET | `/templates/{id}` | Metadaten + aktuelle Version |
 | GET | `/templates/{id}/versions` / `/versions/{v}` | |
 | PUT | `/templates/{id}` | neue Version `{ document, changeNote?, expectedVersion }` (409 bei veraltetem `expectedVersion`); Antwort enthält `contractChanged` und `affectedClients` |
+| GET | `/templates/{id}/clients` | API-Keys, die die Vorlage in den letzten 90 Tagen benutzt haben (`templates:write`); Studio zeigt sie in der Vertragswarnung vor dem Speichern |
 | PATCH | `/templates/{id}` | nur Metadaten (Name, Tags, Favorit, Archiv, Beschreibung, Medienprofile) |
 | DELETE | `/templates/{id}` | nur wenn nie gedruckt; sonst 409 → archivieren |
 | GET | `/templates/{id}/fields` | Feldvertrag als `FieldDef[]` **und** als JSON-Schema (`?format=jsonschema`) – für Formulargenerierung in Fremdsoftware |
@@ -134,10 +142,10 @@ Antwort `Job`: `{ id, state, holdReason?, holdDetails?, printer: { id, name }, l
 | GET | `/stats/rolls` | Bestände, Verbrauch/Tag, Prognose „leer in ~N Tagen“ |
 
 ### Verwaltung
-| CRUD | `/users`, `/api-keys` (Token nur einmal in der Erstell-Antwort), `/webhooks` (+ `POST /webhooks/{id}/test`) |
+| CRUD | `/users`, `/api-keys` (Token nur einmal in der Erstell-Antwort; `DELETE` widerruft und behält den Eintrag), `/webhooks` (+ `POST /webhooks/{id}/test`, `POST /webhooks/{id}/rotate-secret`, `GET /webhooks/{id}/deliveries`, `POST /webhooks/{id}/deliveries/{deliveryId}/redeliver`), `/targets` (lesen: `print`; schreiben: `admin`) |
 | GET | `/nodes`; POST `/nodes/pairing-tokens` → `{ token, expiresAt, command }`; PATCH/DELETE `/nodes/{id}` |
 | POST | `/nodes/pair` | (vom Node) `{ pairingToken, name, platform, version }` → `{ nodeId, credential }` |
-| GET/PATCH | `/settings` | GET enthält zusätzlich schreibgeschützt `zplPreview: boolean` (ob `TAGWERK_LABELIZE_URL` gesetzt ist); `ippMaxLabelsPerJob` (Default 20, D-147) |
+| GET/PATCH | `/settings` | GET enthält zusätzlich schreibgeschützt `zplPreview: boolean` (ob `TAGWERK_LABELIZE_URL` gesetzt ist); `ippMaxLabelsPerJob` (Default 20, D-147); `allowPrivateWebhookTargets` (Default true); `apiKeyRateLimitPerMinute` (Default 600, D-162) |
 | GET | `/audit` |
 | POST | `/backup` → Download `tagwerk-backup-<zeit>.tar.zst` (Admin) |
 | GET | `/healthz` (Liveness, öffentlich), `/readyz` (DB + Render-Worker), `/metrics` (Prometheus, Admin-Key oder `TAGWERK_METRICS_TOKEN`) |
@@ -150,6 +158,7 @@ Antwort `Job`: `{ id, state, holdReason?, holdDetails?, printer: { id, name }, l
 |---|---|
 | `job.created`, `job.updated` | `Job` (kompakt) |
 | `job.progress` | `{ id, labelsDone, labelCount }` |
+| `batch.created`, `batch.completed` | `Batch` ohne `jobs` (D-169); `completed` genau einmal, wenn alle Jobs final sind. Sichtbarkeit wie Jobs |
 | `printer.updated` | Drucker kompakt (Status, Rolle, online) |
 | `printer.settings_result` | `SettingChange` |
 | `media.low`, `media.empty` | `{ rollId, printerId, remaining }` |
@@ -162,6 +171,7 @@ Antwort `Job`: `{ id, state, holdReason?, holdDetails?, printer: { id, name }, l
 - Header `Tagwerk-Signature: t=<unix>,v1=<hex(HMAC-SHA256(secret, t + "." + body))>`, `Tagwerk-Event-Id`.
 - Zustellung: Timeout 10 s; Erfolg = 2xx. Retry exponentiell (30 s, 2 min, 10 min, 1 h, 6 h, 24 h), danach `failed` (im Studio sichtbar, manuell erneut auslösbar). Reihenfolge pro Webhook nicht garantiert; `id` dient der Deduplizierung.
 - Ziel-URLs: nur `http(s)`; Admin-Einstellung `allowPrivateWebhookTargets` (Default true, da Heimnetz).
+- Das Secret (`whsec_…`) steht nur in der Erstell- bzw. Rotations-Antwort und liegt verschlüsselt auf dem Hub (D-160). Weiterleitungen werden nicht verfolgt.
 
 ## 6.6 Beispiel: Fremdsoftware druckt
 

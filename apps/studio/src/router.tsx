@@ -14,6 +14,8 @@ import { QuickPrintPage } from "./pages/QuickPrint.tsx";
 import { JobsPage } from "./pages/Jobs.tsx";
 import { PrintersPage } from "./pages/Printers.tsx";
 import { NodesPage } from "./pages/Nodes.tsx";
+import { IntegrationsPage } from "./pages/Integrations.tsx";
+import { SystemPage } from "./pages/System.tsx";
 import { TemplateDetailPage, TemplatesPage } from "./pages/Templates.tsx";
 import { DesignerPage } from "./designer/Designer.tsx";
 
@@ -76,6 +78,22 @@ const printersRoute = createRoute({
   component: PrintersPage,
 });
 const nodesRoute = createRoute({ getParentRoute: () => appRoute, path: "/nodes", component: NodesPage });
+const integrationsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/integrations",
+  beforeLoad: ({ context }: { context: { me?: Me } }) => {
+    if (!context.me?.permissions.includes("admin")) throw redirect({ to: "/" });
+  },
+  component: IntegrationsPage,
+});
+const systemRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/system",
+  beforeLoad: ({ context }: { context: { me?: Me } }) => {
+    if (!context.me?.permissions.includes("admin")) throw redirect({ to: "/" });
+  },
+  component: SystemPage,
+});
 const templatesRoute = createRoute({ getParentRoute: () => appRoute, path: "/templates", component: TemplatesPage });
 const templateRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -108,7 +126,7 @@ const designerRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   setupRoute,
   loginRoute,
-  appRoute.addChildren([quickRoute, jobsRoute, printersRoute, nodesRoute, templatesRoute, templateRoute, designerNewRoute, designerRoute]),
+  appRoute.addChildren([quickRoute, jobsRoute, printersRoute, nodesRoute, integrationsRoute, systemRoute, templatesRoute, templateRoute, designerNewRoute, designerRoute]),
 ]);
 
 export const router = createRouter({ routeTree, context: { qc: undefined! }, defaultPreload: "intent" });

@@ -13,11 +13,18 @@ export class AppError extends Error {
   errors?: ProblemError[];
   diagnostics?: Diagnostic[];
   headers?: Record<string, string>;
+  /** problem extension members (e.g. `items` of a label set), merged into the body */
+  extensions?: Record<string, unknown>;
   constructor(
     status: number,
     code: string,
     message: string,
-    extra: { errors?: ProblemError[]; diagnostics?: Diagnostic[]; headers?: Record<string, string> } = {},
+    extra: {
+      errors?: ProblemError[];
+      diagnostics?: Diagnostic[];
+      headers?: Record<string, string>;
+      extensions?: Record<string, unknown>;
+    } = {},
   ) {
     super(message);
     this.status = status;
@@ -25,6 +32,7 @@ export class AppError extends Error {
     this.errors = extra.errors;
     this.diagnostics = extra.diagnostics;
     this.headers = extra.headers;
+    this.extensions = extra.extensions;
   }
 }
 
@@ -58,5 +66,6 @@ export function problemBody(e: AppError) {
     detail: e.message,
     ...(e.errors ? { errors: e.errors } : {}),
     ...(e.diagnostics ? { diagnostics: e.diagnostics } : {}),
+    ...(e.extensions ?? {}),
   };
 }

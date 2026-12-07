@@ -84,11 +84,18 @@ async function insert(page: Page, key: string, fx: number, fy: number) {
   const canvas = page.getByTestId("designer-canvas");
   const before = Number(await canvas.getAttribute("data-layout-count"));
   await blur(page);
+  // deselect first: a tool key on a selected empty cell would fill that cell right away
+  await page.keyboard.press("Escape");
   await page.keyboard.press(key);
   await clickCanvas(page, fx, fy);
   await expect.poll(async () => Number(await canvas.getAttribute("data-layout-count"))).toBeGreaterThan(before);
 }
 
+/** opens the text inspector's "Erweitert" section (settings beyond font, size and alignment) */
+async function advanced(ins: Locator) {
+  const d = ins.getByTestId("text-advanced");
+  if (!(await d.evaluate((e) => (e as HTMLDetailsElement).open))) await d.locator("summary").click();
+}
 const inspector = (page: Page): Locator => page.locator("aside").last();
 /** Left designer panel (layers/fields/…); the first <aside> is the app navigation. */
 const leftPanel = (page: Page): Locator => page.locator("aside").nth(1);
@@ -131,7 +138,7 @@ test("M7 DES-01 DES-02 TPL-01 inventory template (3.10) built in the designer, m
   // fields: name, id, place
   await page.getByRole("tab", { name: "Felder" }).click();
   const fields = leftPanel(page);
-  await fields.getByRole("button", { name: /^text/ }).click();
+  await fields.getByRole("button", { name: /\{\{text\}\}/ }).click();
   await fields.getByLabel("Schlüssel", { exact: true }).fill("name");
   await fields.getByLabel("Schlüssel", { exact: true }).press("Tab");
   await fields.getByLabel("Bezeichnung", { exact: true }).fill("Bezeichnung");
@@ -151,7 +158,7 @@ test("M7 DES-01 DES-02 TPL-01 inventory template (3.10) built in the designer, m
   await page.getByRole("tab", { name: "Ebenen" }).click();
 
   // QR code bound to {{id}}, then a column frame that takes the rest
-  await insert(page, "b", 0.3, 0.5);
+  await insert(page, "q", 0.3, 0.5);
   await ins.getByLabel("Wert", { exact: true }).fill("{{id}}");
   await ins.getByLabel("Wert", { exact: true }).blur();
   await insert(page, "f", 0.85, 0.5);
@@ -163,6 +170,7 @@ test("M7 DES-01 DES-02 TPL-01 inventory template (3.10) built in the designer, m
     {
       content: "{{name}}",
       set: async () => {
+        await advanced(ins);
         await ins.getByLabel("Stärke", { exact: true }).selectOption("700");
         await ins.getByLabel("Größe", { exact: true }).fill("6");
         await ins.getByLabel("Einpassen", { exact: true }).selectOption("both");
@@ -174,6 +182,7 @@ test("M7 DES-01 DES-02 TPL-01 inventory template (3.10) built in the designer, m
       set: async () => {
         await ins.getByLabel("Schrift", { exact: true }).selectOption("JetBrains Mono");
         await ins.getByLabel("Größe", { exact: true }).fill("2.8");
+        await advanced(ins);
         await ins.getByLabel("Einpassen", { exact: true }).selectOption("none");
         await ins.getByLabel("Füllen (wächst mit)", { exact: true }).uncheck();
       },
@@ -282,6 +291,7 @@ test("M7 FNT-02 a local system font prints bit-identically from a browser withou
   await dialog.getByLabel("Suchen", { exact: true }).fill("Liberation Serif");
   await dialog.getByRole("button", { name: /Liberation Serif/ }).first().click();
   await expect(dialog).toBeHidden();
+  await advanced(ins);
   await expect(ins.getByText("Schriftdatei fest gebunden")).toBeVisible();
 
   await page.getByRole("textbox", { name: "Name" }).first().fill(`Lokale Schrift ${Date.now() % 100000}`);

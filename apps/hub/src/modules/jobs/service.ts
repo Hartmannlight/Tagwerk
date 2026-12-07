@@ -30,6 +30,7 @@ import type { Principal } from "../auth/service.ts";
 import { CounterService, counterRefs } from "../counters/service.ts";
 import type { EventBus } from "../events/bus.ts";
 import type { MediaService } from "../media/service.ts";
+import type { Route, TargetService } from "../targets/service.ts";
 import type { PrinterRow, PrinterService } from "../printers/service.ts";
 import type { RenderPool } from "../render/pool.ts";
 import type { SettingsService } from "../settings/service.ts";
@@ -130,6 +131,9 @@ export interface JobDto {
   userId: string | null;
   apiKeyId: string | null;
   hasArtifact: boolean;
+  /** label set (D-169) */
+  batchId: string | null;
+  batchIndex: number | null;
   links: { self: string; events: string; labels: string | null };
 }
 
@@ -143,8 +147,12 @@ export interface Offer {
   nodeId: string;
   attemptId: string;
   offer: Payload<"job.offer">;
-  pages: { hash: string; data: Uint8Array }[];
+  /** deflate-raw compressed 1-bit rows, or the raw bytes (`identity`) of a raw job */
+  pages: { hash: string; data: Uint8Array; encoding?: "deflate-raw" | "identity" }[];
 }
+
+/** drivers that take raw ZPL unchanged (spec 8: Zebra; the virtual printer stores it as a text file) */
+export const supportsRaw = (driver: string) => driver.startsWith("zebra") || driver === "virtual";
 
 export class JobService {
   private db: Db;
@@ -157,6 +165,7 @@ export class JobService {
   private settings: SettingsService;
   private assets: AssetService;
   private pool: RenderPool;
+  private targets: TargetService | undefined;
   private config: Pick<Config, "maxLabelsPerJob" | "unknownTimeoutSec">;
   private rendering = new Set<string>();
   private unknownTimers = new Map<string, NodeJS.Timeout>();
@@ -176,6 +185,7 @@ export class JobService {
     settings: SettingsService;
     assets: AssetService;
     pool: RenderPool;
+    targets?: TargetService;
     config: Pick<Config, "maxLabelsPerJob" | "unknownTimeoutSec">;
   }) {
     this.db = deps.db;
@@ -188,6 +198,7 @@ export class JobService {
     this.settings = deps.settings;
     this.assets = deps.assets;
     this.pool = deps.pool;
+    this.targets = deps.targets;
     this.config = deps.config;
   }
 
@@ -231,6 +242,8 @@ export class JobService {
       userId: j.userId,
       apiKeyId: j.apiKeyId,
       hasArtifact: !!j.artifactManifest,
+      batchId: j.batchId ?? null,
+      batchIndex: j.batchIndex ?? null,
       links: {
         self: `/api/v1/jobs/${j.id}`,
         events: `/api/v1/events?types=job`,
@@ -372,7 +385,7 @@ export class JobService {
 
   resolvePrinter(principal: Principal, ref?: string, target?: string): PrinterRow {
     let p: PrinterRow | undefined;
-    if (target) throw new AppError(422, "not_implemented", "Ziele folgen in einem späteren Meilenstein");
+    if (target) return this.route(principal, target).printer;
     if (ref) {
       p = this.printers.find(ref);
       if (!p || !p.adopted) throw notFound(`Drucker "${ref}"`);
@@ -382,9 +395,21 @@ export class JobService {
       if (!p)
         throw new AppError(422, "no_printer", "Kein Drucker angegeben und kein Standarddrucker gesetzt");
     }
-    if (principal.kind === "api_key" && principal.printerIds && !principal.printerIds.includes(p.id))
-      throw forbidden("API-Key darf diesen Drucker nicht verwenden");
+    if (principal.kind === "api_key") {
+      // spec 12: keys limited to printers/targets print only there; a key limited to targets only uses targets
+      if (principal.printerIds ? !principal.printerIds.includes(p.id) : principal.targetIds !== null)
+        throw forbidden("API-Key darf diesen Drucker nicht verwenden");
+    }
     return p;
+  }
+
+  /** Target routing (spec 5.4) with the key's target restriction (spec 12). */
+  route(principal: Principal, target: string): Route {
+    if (!this.targets) throw new AppError(422, "no_printer_for_target", "Ziele sind nicht verfügbar");
+    const r = this.targets.route(target);
+    if (principal.kind === "api_key" && principal.targetIds && !principal.targetIds.includes(r.target.id))
+      throw forbidden("API-Key darf dieses Ziel nicht verwenden");
+    return r;
   }
 
   /** Builds the render context for a printer (spec 3.8 size resolution against the loaded roll). */
@@ -475,11 +500,28 @@ export class JobService {
     );
   }
 
+  /**
+   * Checks a print request without creating anything (used by POST /print/batch to validate every item before the
+   * first job exists): document, data, printer/target and permissions. Throws the same AppErrors as create().
+   */
+  precheck(body: PrintBody, principal: Principal): void {
+    if (body.priority !== undefined && !principal.perms.has("jobs:manage"))
+      throw forbidden("Priorität erfordert jobs:manage");
+    const { doc } = this.resolveDocument(body);
+    const records = body.records ?? [body.data ?? {}];
+    if (records.length < 1) throw new AppError(400, "validation_failed", "records leer");
+    this.validate(doc, records);
+    if (body.printer && body.target)
+      throw new AppError(400, "validation_failed", "printer und target schließen sich aus");
+    if (body.target) this.route(principal, body.target);
+    else this.resolvePrinter(principal, body.printer);
+  }
+
   /** POST /print. Returns { job, created } (created=false for an idempotent replay). */
   create(
     body: PrintBody,
     principal: Principal,
-    opts: { idempotencyKey?: string } = {},
+    opts: { idempotencyKey?: string; batch?: { id: string; index: number } } = {},
   ): { job: JobRow; created: boolean } {
     const scope = principalScope(principal);
     const { dryRun: _d, ...fpBody } = body;
@@ -511,7 +553,10 @@ export class JobService {
     const records = body.records ?? [body.data ?? {}];
     if (records.length < 1) throw new AppError(400, "validation_failed", "records leer");
     this.validate(doc, records);
-    const printer = this.resolvePrinter(principal, body.printer, body.target);
+    if (body.printer && body.target)
+      throw new AppError(400, "validation_failed", "printer und target schließen sich aus");
+    const routed = body.target ? this.route(principal, body.target) : null;
+    const printer = routed ? routed.printer : this.resolvePrinter(principal, body.printer);
     const copies = body.copies ?? 1;
     const units = records.length * copies;
     const labelCount = units * doc.pages.length;
@@ -522,9 +567,11 @@ export class JobService {
     const title = (body.title ?? defaultTitle(doc, records[0]!, name)).slice(0, 200);
 
     // hold checks (spec 5.3)
-    let hold: { reason: string; details: Record<string, unknown> } | null = null;
+    let hold: { reason: string; details: Record<string, unknown> } | null = routed?.hold ?? null;
     const limit = this.labelLimit(printer);
-    if (!printer.enabled) hold = { reason: "printer_disabled", details: { printerId: printer.id } };
+    if (hold) {
+      /* no printer of the target fits (spec 5.4) */
+    } else if (!printer.enabled) hold = { reason: "printer_disabled", details: { printerId: printer.id } };
     else if (labelCount > limit) hold = { reason: "label_limit", details: { labelCount, limit } };
 
     const id = newId("job");
@@ -542,6 +589,7 @@ export class JobService {
           userId: principal.kind === "user" ? principal.id : null,
           apiKeyId: principal.kind === "api_key" ? principal.id : null,
           printerId: printer.id,
+          targetId: routed?.target.id ?? null,
           templateId,
           templateVersion,
           document: templateId ? null : (doc as unknown as Record<string, unknown>),
@@ -561,8 +609,14 @@ export class JobService {
           idempotencyKey: opts.idempotencyKey ?? null,
           requestFingerprint: opts.idempotencyKey ? fingerprint : null,
           priority: body.priority ?? 0,
+          batchId: opts.batch?.id ?? null,
+          batchIndex: opts.batch?.index ?? null,
           // confirmWarnings: studio default true, API default false (spec 6.3) – kept in raster_options to avoid a column
-          rasterOptions: { confirmWarnings: body.confirmWarnings ?? principal.kind === "user" },
+          // confirmPrint: API key option "confirm AI prints" (spec 11.1) → held for confirmation after rendering
+          rasterOptions: {
+            confirmWarnings: body.confirmWarnings ?? principal.kind === "user",
+            ...(principal.kind === "api_key" && principal.confirmPrints ? { confirmPrint: true } : {}),
+          },
         })
         .run();
       return tx.select().from(schema.jobs).where(eq(schema.jobs.id, id)).get()!;
@@ -570,6 +624,92 @@ export class JobService {
     this.emit("job.created", id);
     if (job.state === "queued") void this.render(id);
     return { job, created: true };
+  }
+
+  /**
+   * POST /print/raw (spec 6.3, scope `print:raw`): ZPL sent unchanged (spec 8 "Raw-Jobs"). No rendering, the job is
+   * ready at once; the label count is estimated from the number of `^XA` formats × copies (D-159).
+   */
+  createRaw(
+    body: { printer?: string; target?: string; zpl: string; copies?: number; title?: string },
+    principal: Principal,
+    opts: { idempotencyKey?: string } = {},
+  ): { job: JobRow; created: boolean } {
+    const scope = principalScope(principal);
+    const fingerprint = sha256(canonicalJson({ raw: body }));
+    if (opts.idempotencyKey) {
+      if (opts.idempotencyKey.length > 200) throw new AppError(400, "validation_failed", "Idempotency-Key zu lang (max. 200)");
+      const existing = this.db
+        .select()
+        .from(schema.jobs)
+        .where(and(eq(schema.jobs.idempotencyScope, scope), eq(schema.jobs.idempotencyKey, opts.idempotencyKey)))
+        .get();
+      if (existing) {
+        if (existing.requestFingerprint !== fingerprint)
+          throw new AppError(409, "idempotency_conflict", "Idempotency-Key wurde mit anderem Inhalt verwendet");
+        return { job: existing, created: false };
+      }
+    }
+    if (body.printer && body.target) throw new AppError(400, "validation_failed", "printer und target schließen sich aus");
+    const routed = body.target ? this.route(principal, body.target) : null;
+    const printer = routed ? routed.printer : this.resolvePrinter(principal, body.printer);
+    if (!supportsRaw(printer.driver))
+      throw new AppError(422, "raw_unsupported", `Drucker "${printer.name}" (${printer.driver}) nimmt kein Raw-ZPL an`);
+    if (!/\^XA/i.test(body.zpl)) throw new AppError(422, "zpl_invalid", "Kein ZPL-Format (^XA … ^XZ) gefunden");
+    const copies = body.copies ?? 1;
+    const formats = Math.max(1, (body.zpl.match(/\^XA/gi) ?? []).length);
+    const labelCount = formats * copies;
+    const limit = this.labelLimit(printer);
+    const hold = routed?.hold
+      ? routed.hold
+      : !printer.enabled
+        ? { reason: "printer_disabled", details: { printerId: printer.id } }
+        : labelCount > limit
+          ? { reason: "label_limit", details: { labelCount, limit } }
+          : principal.kind === "api_key" && principal.confirmPrints
+            ? { reason: "needs_confirmation", details: { confirmPrint: true } }
+            : null;
+    const id = newId("job");
+    const now = nowIso();
+    const userName = principal.kind === "user" ? principal.user.displayName : principal.name;
+    const roll = printer.loadedRollId ? this.media.roll(printer.loadedRollId) : undefined;
+    const prof = roll ? this.media.profile(roll.profileId) : undefined;
+    this.db
+      .insert(schema.jobs)
+      .values({
+        id,
+        createdAt: now,
+        source: principal.kind === "api_key" ? "api" : "studio",
+        title: (body.title ?? `ZPL (${formats} Format${formats === 1 ? "" : "e"})`).slice(0, 200),
+        userId: principal.kind === "user" ? principal.id : null,
+        apiKeyId: principal.kind === "api_key" ? principal.id : null,
+        printerId: printer.id,
+        targetId: routed?.target.id ?? null,
+        records: [{}],
+        copies,
+        labelCount,
+        kind: "raw",
+        sourceBlob: this.blobs.put(Buffer.from(body.zpl, "utf8")),
+        sourceMime: "application/vnd.zebra-zpl",
+        renderContext: {
+          userName,
+          now,
+          dpi: this.printers.capabilities(printer).dpi,
+          mediaHint: { sensing: prof?.sensing ?? "gap", widthMm: prof?.widthMm ?? 50, lengthMm: prof?.lengthMm ?? null },
+        },
+        state: hold ? "held" : "ready",
+        holdReason: hold?.reason ?? null,
+        holdDetails: hold?.details ?? null,
+        diagnostics: [],
+        idempotencyScope: opts.idempotencyKey ? scope : null,
+        idempotencyKey: opts.idempotencyKey ?? null,
+        requestFingerprint: opts.idempotencyKey ? fingerprint : null,
+        priority: 0,
+      })
+      .run();
+    this.emit("job.created", id);
+    if (!hold) this.onReady();
+    return { job: this.get(id)!, created: true };
   }
 
   /** Raster job from a foreign document (IPP Print-Job, spec 9.5). The label count is known after rastering. */
@@ -789,14 +929,16 @@ export class JobService {
       if (cur.state !== "rendering") return; // canceled meanwhile
       const errors = res.diagnostics.filter((d) => d.severity === "error");
       const warnings = res.diagnostics.filter((d) => d.severity === "warning");
-      const confirmWarnings =
-        (cur.rasterOptions as { confirmWarnings?: boolean } | null)?.confirmWarnings ?? true;
-      const needsConfirm = errors.length > 0 || (!confirmWarnings && warnings.length > 0);
+      const ro = (cur.rasterOptions as { confirmWarnings?: boolean; confirmPrint?: boolean } | null) ?? {};
+      const confirmWarnings = ro.confirmWarnings ?? true;
+      const needsConfirm = errors.length > 0 || (!confirmWarnings && warnings.length > 0) || ro.confirmPrint === true;
       this.setState(this.db, id, needsConfirm ? "held" : "ready", {
         artifactManifest: manifestBlob,
         diagnostics: res.diagnostics,
         holdReason: needsConfirm ? "needs_confirmation" : null,
-        holdDetails: needsConfirm ? { diagnostics: [...errors, ...warnings].map((d) => d.code) } : null,
+        holdDetails: needsConfirm
+          ? { diagnostics: [...errors, ...warnings].map((d) => d.code), ...(ro.confirmPrint ? { confirmPrint: true } : {}) }
+          : null,
       });
       this.emit("job.updated", id);
       if (!needsConfirm) this.onReady();
@@ -913,6 +1055,18 @@ export class JobService {
       const pr = this.printers.get(j.printerId);
       if (!pr?.enabled) throw conflict("printer_disabled", "Drucker ist deaktiviert");
     }
+    if (j.holdReason === "no_printer_for_target" && j.targetId && this.targets) {
+      const r = this.targets.route(j.targetId);
+      if (r.hold) throw conflict("no_printer_for_target", "Weiterhin kein passender Drucker für das Ziel");
+      this.db.update(schema.jobs).set({ printerId: r.printer.id }).where(eq(schema.jobs.id, id)).run();
+      j.printerId = r.printer.id;
+    }
+    if (j.kind === "raw") {
+      this.setState(this.db, id, "ready", { holdReason: null, holdDetails: null });
+      this.emit("job.updated", id);
+      this.onReady();
+      return this.get(id)!;
+    }
     if (j.artifactManifest && j.holdReason !== "media_mismatch") {
       this.setState(this.db, id, "ready", { holdReason: null, holdDetails: null });
       this.emit("job.updated", id);
@@ -971,6 +1125,7 @@ export class JobService {
     if (["held", "queued", "rendering", "ready"].includes(j.state)) {
       this.setState(this.db, id, "canceled", { finishedAt: nowIso() });
       this.emit("job.updated", id);
+      if (j.batchId) this.onReady(); // later jobs of its label set may go now (D-169)
       return this.get(id)!;
     }
     if (j.state === "dispatched") {
@@ -1007,7 +1162,7 @@ export class JobService {
   }
 
   /** New job from the same artifact (JOB-05, QP-09); optionally only labels from `fromLabel`. */
-  reprint(p: Principal, id: string, opts: { fromLabel?: number; printer?: string }) {
+  reprint(p: Principal, id: string, opts: { fromLabel?: number; printer?: string; batch?: { id: string; index: number } }) {
     if (!p.perms.has("print")) throw forbidden();
     const j = this.requireVisible(p, id);
     if (!["completed", "unknown", "failed", "canceled"].includes(j.state))
@@ -1057,6 +1212,8 @@ export class JobService {
         diagnostics: j.diagnostics,
         reprintOf: j.id,
         rasterOptions: j.rasterOptions,
+        batchId: opts.batch?.id ?? null,
+        batchIndex: opts.batch?.index ?? null,
       })
       .run();
     this.emit("job.created", nid);
@@ -1068,13 +1225,31 @@ export class JobService {
   // Dispatching (called by the dispatcher)
 
   nextReady(printerId: string): JobRow | undefined {
-    return this.db
+    const candidates = this.db
       .select()
       .from(schema.jobs)
       .where(and(eq(schema.jobs.printerId, printerId), eq(schema.jobs.state, "ready")))
-      .orderBy(desc(schema.jobs.priority), asc(schema.jobs.createdAt))
-      .limit(1)
-      .get();
+      .orderBy(desc(schema.jobs.priority), asc(schema.jobs.createdAt), asc(schema.jobs.batchIndex), asc(schema.jobs.id))
+      .limit(50)
+      .all();
+    // D-169: a job of a label set waits until the earlier jobs of the same set on this printer are out of the queue
+    // (rendering finishes in any order; held ones block, so the set comes out in the order it was sent)
+    return candidates.find((j) => {
+      if (!j.batchId || j.batchIndex === null) return true;
+      const earlier = this.db
+        .select({ id: schema.jobs.id })
+        .from(schema.jobs)
+        .where(
+          and(
+            eq(schema.jobs.batchId, j.batchId),
+            eq(schema.jobs.printerId, printerId),
+            lt(schema.jobs.batchIndex, j.batchIndex),
+            inArray(schema.jobs.state, ["held", "queued", "rendering", "ready"]),
+          ),
+        )
+        .get();
+      return !earlier;
+    });
   }
 
   printersWithReadyJobs(): string[] {
@@ -1122,6 +1297,7 @@ export class JobService {
 
   /** ready → dispatched; returns the offer + page payloads. */
   dispatch(j: JobRow, printer: PrinterRow): Offer | null {
+    if (j.kind === "raw") return this.dispatchRaw(j, printer);
     const m = this.manifest(j);
     if (!m) {
       this.setState(this.db, j.id, "queued", { artifactManifest: null });
@@ -1180,6 +1356,43 @@ export class JobService {
         jobSettings,
       },
       pages,
+    };
+  }
+
+  /** Raw job → one identity-encoded payload (the ZPL repeated `copies` times), offer kind `raw` (spec 7.3). */
+  private dispatchRaw(j: JobRow, printer: PrinterRow): Offer | null {
+    if (!j.sourceBlob || !this.blobs.has(j.sourceBlob)) {
+      this.setState(this.db, j.id, "failed", { errorCode: "artifact_expired", errorMessage: "ZPL-Daten nicht mehr vorhanden", finishedAt: nowIso() });
+      this.emit("job.updated", j.id);
+      return null;
+    }
+    const zpl = this.blobs.getSync(j.sourceBlob);
+    const data = Buffer.concat(Array.from({ length: j.copies }, () => zpl));
+    const stored = j.renderContext as { dpi?: number; mediaHint?: StoredRenderContext["mediaHint"] };
+    const attemptNo = this.attempts(j.id).length + 1;
+    const attemptId = newId("att");
+    const now = nowIso();
+    this.db.transaction((tx) => {
+      tx.insert(schema.jobAttempts).values({ id: attemptId, jobId: j.id, nodeId: printer.nodeId!, attemptNo, state: "offered", offeredAt: now }).run();
+      this.setState(tx, j.id, "dispatched", { dispatchedAt: now, mediaRollId: printer.loadedRollId });
+    });
+    this.emit("job.updated", j.id);
+    const hash = sha256(data);
+    return {
+      nodeId: printer.nodeId!,
+      attemptId,
+      offer: {
+        jobId: j.id,
+        attemptId,
+        printerId: printer.id,
+        kind: "raw",
+        dpi: stored.dpi ?? this.printers.capabilities(printer).dpi,
+        pages: [{ hash, widthDots: 0, heightDots: 0 }],
+        sequence: [0],
+        mediaHint: stored.mediaHint ?? { sensing: "gap", widthMm: 50, lengthMm: null },
+        jobSettings: { ...(printer.jobSettings ?? {}) },
+      },
+      pages: [{ hash, data, encoding: "identity" }],
     };
   }
 

@@ -19,16 +19,21 @@ import {
   Printer as PrinterIcon,
   QrCode,
   RotateCcw,
+  RotateCw,
+  FlipVertical2,
   Pencil,
   Rows2,
   Square,
   Type,
   ScanLine,
+  ArrowRight,
 } from "lucide-react";
 import {
   QUICK_FORMATS,
   resolveSize,
   previewSize,
+  sampleData,
+  validateData,
   type LabelDocument,
   type LabelNode,
   type FrameNode,
@@ -48,6 +53,9 @@ import {
   type Page,
   type Printer,
 } from "../lib/api.ts";
+import { FormatPicker, type Choice } from "../components/FormatPicker.tsx";
+import { FieldInput, type TemplateDetailDto } from "./Templates.tsx";
+import { Link } from "@tanstack/react-router";
 import { onHubEvent } from "../lib/events.ts";
 import { toast, useToasts } from "../lib/toast.ts";
 import {
@@ -82,6 +90,7 @@ const ICONS: Record<string, typeof Type> = {
 
 const CSS_PX_PER_MM = 96 / 25.4;
 const ZOOMS = [1, 1.5, 2, 3, 4];
+const EMPTY: Record<string, unknown> = {};
 
 function usePrinters() {
   return useQuery({
@@ -110,7 +119,9 @@ export function QuickPrintPage() {
   const [style, setStyle] = useState<QuickStyle>(DEFAULT_STYLE);
   const [copies, setCopies] = useState(1);
   const [mono, setMono] = useState(false);
-  const [zoom, setZoom] = useState(2);
+  const [zoomSel, setZoomSel] = useState<number | "auto">("auto");
+  const [tplId, setTplId] = useState<string | null>(null);
+  const [values, setValues] = useState<Record<string, unknown>>(EMPTY);
   const [rollOpen, setRollOpen] = useState(false);
   const [heldJob, setHeldJob] = useState<Job | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -127,13 +138,44 @@ export function QuickPrintPage() {
   }, [printers.data, printerId, me]);
 
   const qf = quickFormat(formatId);
-  const doc = useMemo(() => styledDocument(qf, style), [qf, style]);
-  const data = useMemo(() => fieldData(qf, text, extra), [qf, text, extra]);
+  // a template chosen on the start page is filled in and printed right here (concept 2026-12-06)
+  const tplQ = useQuery({
+    queryKey: ["template", tplId],
+    queryFn: () => get<TemplateDetailDto>(`/templates/${tplId}`),
+    enabled: !!tplId,
+  });
+  const tpl = tplId ? (tplQ.data ?? null) : null;
+  const tplFields = useMemo(() => (tpl ? [...tpl.document.fields].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)) : []), [tpl]);
+  const formRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (tpl) requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>("input:not([type=file]),textarea,select")?.focus());
+  }, [tpl]);
+  useEffect(() => {
+    if (tpl) setValues(Object.fromEntries(tpl.document.fields.filter((f) => f.default !== undefined).map((f) => [f.key, f.default])));
+  }, [tpl]);
+  const tplData = useMemo(() => Object.fromEntries(Object.entries(values).filter(([, v]) => v !== "" && v !== undefined)), [values]);
+  const tplDiags = useMemo(() => (tpl ? validateData(tpl.document, tplData) : []), [tpl, tplData]);
+  const tplErrors = tplDiags.filter((d) => d.severity === "error");
+
+  const quickDoc = useMemo(() => styledDocument(qf, style), [qf, style]);
+  const quickData = useMemo(() => fieldData(qf, text, extra), [qf, text, extra]);
+  const doc = tpl ? tpl.document : quickDoc;
+  const data = useMemo(
+    () => (tpl ? { ...sampleData({ ...tpl.document, fields: tpl.document.fields.map((f) => ({ ...f, sample: undefined })) }), ...tplData } : quickData),
+    [tpl, tplData, quickData],
+  );
+  const choice: Choice = tplId ? { kind: "template", id: tplId } : { kind: "quick", id: formatId };
+  function choose(c: Choice) {
+    if (c.kind === "quick") {
+      setTplId(null);
+      setFormatId(c.id);
+    } else setTplId(c.id);
+  }
   const multiline = isMultiline(qf);
   const otherFields = (qf.document.fields ?? []).filter((f) => f.key !== qf.primaryField);
   const primary = (qf.document.fields ?? []).find((f) => f.key === qf.primaryField);
 
-  useEffect(() => textRef.current?.focus(), [formatId]);
+  useEffect(() => textRef.current?.focus(), [formatId, tplId]);
 
   // ---------------------------------------------------------------- preview
   const dpi = printer?.capabilities.dpi ?? 203;
@@ -171,6 +213,19 @@ export function QuickPrintPage() {
   const [previewError, setPreviewError] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dpr = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 3) : 1;
+  // "auto" zoom fits the label into the preview column
+  const previewBox = useRef<HTMLDivElement>(null);
+  const [boxW, setBoxW] = useState(320);
+  useEffect(() => {
+    const el = previewBox.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => e && setBoxW(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const labelW = ctx.size.rotation === 90 || ctx.size.rotation === 270 ? ctx.size.layoutHeightMm : ctx.size.layoutWidthMm;
+  const zoom =
+    zoomSel === "auto" ? Math.max(0.5, Math.min(4, Math.floor(((boxW - 16) / (Math.max(1, labelW * ctx.size.scale) * CSS_PX_PER_MM)) * 4) / 4)) : zoomSel;
   const effPxPerMm = mono ? dpi / 25.4 : CSS_PX_PER_MM * zoom * dpr;
 
   useEffect(() => {
@@ -263,6 +318,12 @@ export function QuickPrintPage() {
   const print = useMutation({
     mutationFn: async () => {
       if (!printer) throw new Error(t("quick.noPrinter"));
+      if (tpl)
+        return post<Job>(
+          "/print",
+          { template: `${tpl.id}@${tpl.currentVersion}`, data: tplData, printer: printer.id, copies, source: "studio" as const, confirmWarnings: copies >= 10 },
+          { "Idempotency-Key": newIdempotencyKey() },
+        );
       const firstLine = (text.split("\n")[0] ?? "").trim();
       const body = {
         ...(isDefaultStyle(style) ? { template: qf.id } : { document: doc }),
@@ -278,7 +339,7 @@ export function QuickPrintPage() {
   });
 
   function doPrint() {
-    if (print.isPending || !printer) return;
+    if (print.isPending || !printer || (tpl && tplErrors.length > 0)) return;
     const n = copies;
     if (n >= 10 && !confirm(t("quick.confirmMany", { n }))) return;
     print.mutate();
@@ -306,6 +367,7 @@ export function QuickPrintPage() {
         ? j.templateId
         : QUICK_FORMATS.find((q) => q.document.meta?.name === docJ?.meta?.name)?.id;
     if (fmt) setFormatId(fmt);
+    setTplId(null);
     const q = quickFormat(fmt ?? formatId);
     const rec = (j.records?.[0] ?? {}) as Record<string, unknown>;
     setText(String(rec[q.primaryField] ?? ""));
@@ -322,10 +384,10 @@ export function QuickPrintPage() {
   }
 
   // ---------------------------------------------------------------- render
+  // layout (concept 2026-12-06): printer bar on top; 1. what to print | 2. content | 3. preview + print + recent
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-4 p-3 md:p-6 lg:flex-row">
-      <div className="min-w-0 flex-1 space-y-4">
-        {/* 1. printer bar */}
+    <div className="mx-auto max-w-7xl space-y-3 p-3 md:p-5">
+      {/* 1. printer bar */}
         <section className="flex flex-wrap items-center gap-3 rounded-lg bg-white p-3 shadow-sm dark:bg-zinc-900">
           <PrinterIcon size={18} className="text-zinc-500" />
           {printers.data && printers.data.length === 0 ? (
@@ -333,7 +395,7 @@ export function QuickPrintPage() {
           ) : (
             <Select
               aria-label={t("quick.printer")}
-              className="w-auto min-w-40"
+              className="!w-auto min-w-40"
               value={printer?.id ?? ""}
               onChange={(e) => void selectPrinter(e.target.value)}
             >
@@ -389,209 +451,248 @@ export function QuickPrintPage() {
           )}
         </section>
 
-        {/* 2. formats */}
-        <section role="radiogroup" aria-label={t("quick.formats")} className="flex flex-wrap gap-1.5">
-          {QUICK_FORMATS.map((q) => {
-            const Icon = ICONS[q.icon] ?? Square;
-            const active = q.id === formatId;
-            return (
-              <button
-                key={q.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => setFormatId(q.id)}
-                className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-sm ${active ? "border-blue-600 bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-200" : "border-zinc-300 bg-white hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800"}`}
-              >
-                <Icon size={15} /> {q.name[i18n.language === "en" ? "en" : "de"]}
-              </button>
-            );
-          })}
-        </section>
 
-        {/* 3. input */}
-        <section className="space-y-2">
-          {primary?.type === "image" ? (
-            <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200">
-              {t("quick.imageLater")}
-            </p>
-          ) : (
-            <textarea
-              ref={textRef}
-              autoFocus
-              aria-label={primary?.label ?? "Text"}
-              rows={multiline ? 3 : 1}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={onKey}
-              placeholder={t("quick.placeholder")}
-              className="w-full resize-y rounded-lg border border-zinc-300 bg-white p-3 text-lg dark:border-zinc-700 dark:bg-zinc-900"
-            />
-          )}
-          {otherFields.filter((f) => f.type !== "image").length > 0 && (
-            <div className="grid gap-2 sm:grid-cols-2">
-              {otherFields
-                .filter((f) => f.type !== "image")
-                .map((f) => (
-                  <Input
-                    key={f.key}
-                    aria-label={f.label}
-                    placeholder={f.label}
-                    value={extra[f.key] ?? ""}
-                    onChange={(e) => setExtra({ ...extra, [f.key]: e.target.value })}
-                    onKeyDown={onKey}
-                  />
-                ))}
-            </div>
-          )}
-        </section>
+      <div className="grid items-start gap-3 lg:grid-cols-[14rem_minmax(0,1fr)_minmax(18rem,24rem)]">
+        {/* 1. what to print */}
+        <FormatPicker value={choice} onChange={choose} icons={ICONS} profileId={roll?.profile.id ?? null} me={me} />
 
-        {/* 5. tools */}
-        <section className="flex flex-wrap items-center gap-1 rounded-lg bg-white p-1.5 shadow-sm dark:bg-zinc-900">
-          <Toggle
-            label={t("quick.bold")}
-            pressed={style.bold}
-            onPressedChange={(v) => setStyle({ ...style, bold: v })}
-          >
-            <Bold size={16} />
-          </Toggle>
-          <Toggle
-            label={t("quick.alignLeft")}
-            pressed={style.align === "left"}
-            onPressedChange={(v) => setStyle({ ...style, align: v ? "left" : null })}
-          >
-            <AlignLeft size={16} />
-          </Toggle>
-          <Toggle
-            label={t("quick.alignCenter")}
-            pressed={style.align === "center"}
-            onPressedChange={(v) => setStyle({ ...style, align: v ? "center" : null })}
-          >
-            <AlignCenter size={16} />
-          </Toggle>
-          <Toggle
-            label={t("quick.alignRight")}
-            pressed={style.align === "right"}
-            onPressedChange={(v) => setStyle({ ...style, align: v ? "right" : null })}
-          >
-            <AlignRight size={16} />
-          </Toggle>
-          <Toggle
-            label={t("quick.border")}
-            pressed={style.border}
-            onPressedChange={(v) => setStyle({ ...style, border: v })}
-          >
-            <Square size={16} />
-          </Toggle>
-          <Toggle
-            label={t("quick.invert")}
-            pressed={style.invert}
-            onPressedChange={(v) => setStyle({ ...style, invert: v })}
-          >
-            <Contrast size={16} />
-          </Toggle>
-          <Toggle
-            label={t("quick.addDate")}
-            pressed={style.date}
-            onPressedChange={(v) => setStyle({ ...style, date: v })}
-          >
-            <CalendarPlus size={16} />
-          </Toggle>
-          <div className="ml-auto flex items-center gap-1">
-            <span className="text-sm text-zinc-500">{t("common.copies")}</span>
-            <Button variant="ghost" aria-label="-1" onClick={() => setCopies(Math.max(1, copies - 1))}>
-              <Minus size={14} />
-            </Button>
-            <input
-              aria-label={t("common.copies")}
-              type="number"
-              min={1}
-              max={999}
-              value={copies}
-              onChange={(e) => setCopies(Math.max(1, Math.min(999, Number(e.target.value) || 1)))}
-              className="w-14 rounded-md border border-zinc-300 bg-white px-1 py-1 text-center text-sm dark:border-zinc-700 dark:bg-zinc-900"
-            />
-            <Button variant="ghost" aria-label="+1" onClick={() => setCopies(Math.min(999, copies + 1))}>
-              <Plus size={14} />
-            </Button>
-          </div>
-        </section>
-
-        {/* 4. preview */}
-        <section className="rounded-lg bg-zinc-200/70 p-4 dark:bg-zinc-800/60">
-          <div className="mb-2 flex flex-wrap items-center gap-3 text-sm">
-            <label className="flex items-center gap-1.5">
-              <input type="checkbox" checked={mono} onChange={(e) => setMono(e.target.checked)} />{" "}
-              {t("quick.mono")}
-            </label>
-            <label className="flex items-center gap-1.5">
-              {t("quick.zoom")}
-              <select
-                value={zoom}
-                onChange={(e) => setZoom(Number(e.target.value))}
-                className="rounded border border-zinc-300 bg-white px-1 dark:border-zinc-700 dark:bg-zinc-900"
-              >
-                {ZOOMS.map((z) => (
-                  <option key={z} value={z}>
-                    {z * 100}%
-                  </option>
-                ))}
-              </select>
-            </label>
-            {preview && (
-              <span className="ml-auto text-xs text-zinc-500" data-testid="preview-ms">
-                {t("quick.renderMs", { ms: preview.ms })}
-              </span>
-            )}
-          </div>
-          <div className="flex min-h-32 items-center justify-center overflow-auto py-2">
-            <div
-              className="overflow-hidden bg-white shadow-md"
-              style={{ width: cssW, height: cssH, borderRadius: radiusCss }}
+        {/* 2. content */}
+        <section aria-label={t("quick.content")} className="min-w-0 space-y-3 rounded-lg bg-white p-3 shadow-sm dark:bg-zinc-900">
+          {tplId ? (
+            <form
+              ref={formRef}
+              className="space-y-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                doPrint();
+              }}
             >
-              <canvas
-                ref={canvasRef}
-                data-testid="preview"
-                className={mono ? "pixelated" : ""}
-                style={{ width: cssW, height: cssH, display: "block" }}
-              />
-            </div>
-          </div>
-          {previewError && <p className="text-sm text-red-600">{previewError}</p>}
-          {preview && preview.diagnostics.length > 0 && (
-            <ul className="mt-1 text-xs text-amber-700 dark:text-amber-300">
-              {preview.diagnostics.map((d, i) => (
-                <li key={i}>⚠ {d.message}</li>
-              ))}
-            </ul>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-base font-semibold">{tpl?.name ?? "…"}</h2>
+                {tpl && (
+                  <Link to="/templates/$id" params={{ id: tpl.id }} className="flex items-center gap-1 text-xs text-blue-700 hover:underline dark:text-blue-300">
+                    {t("quick.seriesMore")} <ArrowRight size={12} />
+                  </Link>
+                )}
+              </div>
+              {tpl?.description && <p className="text-xs text-zinc-500">{tpl.description}</p>}
+              <ErrorText error={tplQ.error} />
+              {tplFields.length === 0 && tpl && <p className="text-sm text-zinc-500">{t("quick.noFields")}</p>}
+              {tplFields.map((f) => {
+                const err = tplDiags.find((d) => d.field === f.key || (d.details as { field?: string } | undefined)?.field === f.key);
+                return (
+                  <div key={f.key} className="space-y-1">
+                    <label htmlFor={`f-${f.key}`} className="text-sm font-medium">
+                      {f.label} {f.required && <span className="text-red-600">*</span>}
+                    </label>
+                    <div onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && doPrint()}>
+                      <FieldInput f={f} value={values[f.key]} onChange={(v) => setValues((s) => ({ ...s, [f.key]: v }))} />
+                    </div>
+                    {f.help && <p className="text-xs text-zinc-500">{f.help}</p>}
+                    {err && (f.key in values || !f.required) && <p className="text-xs text-red-600">{err.message}</p>}
+                  </div>
+                );
+              })}
+              <button type="submit" hidden />
+            </form>
+          ) : (
+            <>
+        {/* 3. input */}
+            <section className="space-y-2">
+              {primary?.type === "image" ? (
+                <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                  {t("quick.imageLater")}
+                </p>
+              ) : (
+                <textarea
+                  ref={textRef}
+                  autoFocus
+                  aria-label={primary?.label ?? "Text"}
+                  rows={multiline ? 3 : 1}
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  onKeyDown={onKey}
+                  placeholder={t("quick.placeholder")}
+                  className="w-full resize-y rounded-lg border border-zinc-300 bg-white p-3 text-lg dark:border-zinc-700 dark:bg-zinc-900"
+                />
+              )}
+              {otherFields.filter((f) => f.type !== "image").length > 0 && (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {otherFields
+                    .filter((f) => f.type !== "image")
+                    .map((f) => (
+                      <Input
+                        key={f.key}
+                        aria-label={f.label}
+                        placeholder={f.label}
+                        value={extra[f.key] ?? ""}
+                        onChange={(e) => setExtra({ ...extra, [f.key]: e.target.value })}
+                        onKeyDown={onKey}
+                      />
+                    ))}
+                </div>
+              )}
+            </section>
+        {/* 5. tools */}
+            <section className="flex flex-wrap items-center gap-1 border-t border-zinc-100 pt-2 dark:border-zinc-800">
+              <Toggle
+                label={t("quick.bold")}
+                pressed={style.bold}
+                onPressedChange={(v) => setStyle({ ...style, bold: v })}
+              >
+                <Bold size={16} />
+              </Toggle>
+              <Toggle
+                label={t("quick.alignLeft")}
+                pressed={style.align === "left"}
+                onPressedChange={(v) => setStyle({ ...style, align: v ? "left" : null })}
+              >
+                <AlignLeft size={16} />
+              </Toggle>
+              <Toggle
+                label={t("quick.alignCenter")}
+                pressed={style.align === "center"}
+                onPressedChange={(v) => setStyle({ ...style, align: v ? "center" : null })}
+              >
+                <AlignCenter size={16} />
+              </Toggle>
+              <Toggle
+                label={t("quick.alignRight")}
+                pressed={style.align === "right"}
+                onPressedChange={(v) => setStyle({ ...style, align: v ? "right" : null })}
+              >
+                <AlignRight size={16} />
+              </Toggle>
+              <Toggle
+                label={t("quick.border")}
+                pressed={style.border}
+                onPressedChange={(v) => setStyle({ ...style, border: v })}
+              >
+                <Square size={16} />
+              </Toggle>
+              <Toggle
+                label={t("quick.invert")}
+                pressed={style.invert}
+                onPressedChange={(v) => setStyle({ ...style, invert: v })}
+              >
+                <Contrast size={16} />
+              </Toggle>
+              <Toggle
+                label={t("quick.addDate")}
+                pressed={style.date}
+                onPressedChange={(v) => setStyle({ ...style, date: v })}
+              >
+                <CalendarPlus size={16} />
+              </Toggle>
+              {formatId === "qf-cable" && (
+                <>
+                  <span className="mx-1 h-5 w-px bg-zinc-200 dark:bg-zinc-700" />
+                  <Toggle
+                    label={t("quick.flagRotate")}
+                    pressed={style.flagRotate}
+                    onPressedChange={(v) => setStyle({ ...style, flagRotate: v })}
+                  >
+                    <RotateCw size={16} />
+                  </Toggle>
+                  <Toggle
+                    label={t("quick.flagUpsideDown")}
+                    pressed={!style.flagUpright}
+                    onPressedChange={(v) => setStyle({ ...style, flagUpright: !v })}
+                  >
+                    <FlipVertical2 size={16} />
+                  </Toggle>
+                </>
+              )}
+            </section>
+            </>
           )}
         </section>
 
-        {/* 6. print */}
-        <div className="flex items-center gap-3">
-          <Button
-            variant="primary"
-            className="px-6 py-2.5 text-base"
-            onClick={doPrint}
-            disabled={!printer || print.isPending || primary?.type === "image"}
-          >
-            <PrinterIcon size={18} /> {t("quick.print")}
-          </Button>
-          <span className="text-xs text-zinc-500">
-            {multiline ? t("quick.printHintMulti") : t("quick.printHint")}
-          </span>
-        </div>
-        <ErrorText
-          error={
-            print.error instanceof ApiError && print.error.body.errors
-              ? new Error(`${print.error.detail}: ${JSON.stringify(print.error.body.errors)}`)
-              : print.error
-          }
-        />
-      </div>
+        {/* 3. preview, print, recent */}
+        <div className="min-w-0 space-y-3">
+          <section className="rounded-lg bg-zinc-200/70 p-3 dark:bg-zinc-800/60">
+            <div className="mb-2 flex flex-wrap items-center gap-3 text-xs">
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={mono} onChange={(e) => setMono(e.target.checked)} /> {t("quick.mono")}
+              </label>
+              <label className="flex items-center gap-1.5">
+                {t("quick.zoom")}
+                <select
+                  value={String(zoomSel)}
+                  onChange={(e) => setZoomSel(e.target.value === "auto" ? "auto" : Number(e.target.value))}
+                  className="rounded border border-zinc-300 bg-white px-1 dark:border-zinc-700 dark:bg-zinc-900"
+                >
+                  <option value="auto">{t("quick.zoomAuto")}</option>
+                  {ZOOMS.map((z) => (
+                    <option key={z} value={z}>
+                      {z * 100}%
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {preview && (
+                <span className="ml-auto text-zinc-500" data-testid="preview-ms">
+                  {t("quick.renderMs", { ms: preview.ms })}
+                </span>
+              )}
+            </div>
+            <div ref={previewBox} className="flex min-h-28 items-center justify-center overflow-auto py-2">
+              <div className="overflow-hidden bg-white shadow-md" style={{ width: cssW, height: cssH, borderRadius: radiusCss }}>
+                <canvas ref={canvasRef} data-testid="preview" className={mono ? "pixelated" : ""} style={{ width: cssW, height: cssH, display: "block" }} />
+              </div>
+            </div>
+            {previewError && <p className="text-sm text-red-600">{previewError}</p>}
+            {preview && preview.diagnostics.length > 0 && (
+              <ul className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                {preview.diagnostics.map((d, i) => (
+                  <li key={i}>⚠ {d.message}</li>
+                ))}
+              </ul>
+            )}
+          </section>
 
-      {/* 8. history */}
-      <History onEdit={edit} onReprint={track} />
+          <section className="space-y-2 rounded-lg bg-white p-3 shadow-sm dark:bg-zinc-900">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm text-zinc-500">{t("common.copies")}</span>
+          <div className="flex items-center gap-1">
+                <Button variant="ghost" aria-label="-1" onClick={() => setCopies(Math.max(1, copies - 1))}>
+                  <Minus size={14} />
+                </Button>
+                <input
+                  aria-label={t("common.copies")}
+                  type="number"
+                  min={1}
+                  max={999}
+                  value={copies}
+                  onChange={(e) => setCopies(Math.max(1, Math.min(999, Number(e.target.value) || 1)))}
+                  className="w-14 rounded-md border border-zinc-300 bg-white px-1 py-1 text-center text-sm dark:border-zinc-700 dark:bg-zinc-900"
+                />
+                <Button variant="ghost" aria-label="+1" onClick={() => setCopies(Math.min(999, copies + 1))}>
+                  <Plus size={14} />
+                </Button>
+              </div>
+            </div>
+            <Button
+              variant="primary"
+              className="w-full justify-center py-2.5 text-base"
+              onClick={doPrint}
+              disabled={!printer || print.isPending || (!tplId && primary?.type === "image") || (!!tplId && (!tpl || tplErrors.length > 0))}
+            >
+              <PrinterIcon size={18} /> {t("quick.print")}
+            </Button>
+            <p className="text-center text-xs text-zinc-500">{tplId ? t("quick.printHintTpl") : multiline ? t("quick.printHintMulti") : t("quick.printHint")}</p>
+            <ErrorText
+              error={
+                print.error instanceof ApiError && print.error.body.errors
+                  ? new Error(`${print.error.detail}: ${JSON.stringify(print.error.body.errors)}`)
+                  : print.error
+              }
+            />
+          </section>
+
+          <History onEdit={edit} onReprint={track} />
+        </div>
+      </div>
 
       {printer && <RollDialog printer={printer} open={rollOpen} onOpenChange={setRollOpen} />}
       <HoldDialog job={heldJob} onClose={() => setHeldJob(null)} />
@@ -615,6 +716,8 @@ function detectStyle(doc: LabelDocument): QuickStyle {
     border: !!root?.border,
     invert: !!root?.invert,
     date: !!root?.children.some((c) => c.id === "qf_date"),
+    flagUpright: JSON.stringify(root ?? {}).includes('"faceBRotation":0'),
+    flagRotate: /"type":"text"[^}]*"rotation":90|"rotation":90[^}]*"type":"text"/.test(JSON.stringify(root ?? {})),
   };
 }
 
@@ -632,10 +735,12 @@ function History({ onEdit, onReprint }: { onEdit(j: JobDetail): void; onReprint(
     mutationFn: (id: string) => get<JobDetail>(`/jobs/${id}`),
     onSuccess: onEdit,
   });
-  const items = jobs.data?.items ?? [];
+  const [all, setAll] = useState(false);
+  const items = (jobs.data?.items ?? []).slice(0, all ? 100 : 4);
+  const more = (jobs.data?.items.length ?? 0) > items.length;
   return (
-    <aside className="w-full shrink-0 lg:w-72" aria-label={t("quick.history")}>
-      <h2 className="mb-2 text-sm font-semibold text-zinc-600 dark:text-zinc-400">{t("quick.history")}</h2>
+    <aside className="w-full" aria-label={t("quick.history")}>
+      <h2 className="mb-2 text-sm font-semibold text-zinc-600 dark:text-zinc-400">{t("quick.recent")}</h2>
       {items.length === 0 && <p className="text-sm text-zinc-500">{t("quick.historyEmpty")}</p>}
       <ul className="space-y-2">
         {items.map((j) => (
@@ -684,6 +789,11 @@ function History({ onEdit, onReprint }: { onEdit(j: JobDetail): void; onReprint(
           </li>
         ))}
       </ul>
+      {(more || all) && (
+        <button type="button" onClick={() => setAll(!all)} className="mt-2 text-xs text-blue-700 hover:underline dark:text-blue-300">
+          {all ? t("quick.historyLess") : t("quick.historyMore")}
+        </button>
+      )}
       <ErrorText error={reprint.error ?? editJob.error} />
     </aside>
   );

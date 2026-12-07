@@ -166,6 +166,7 @@ export function authRoutes(app: FastifyInstance, hub: Hub) {
           name: z.string().min(1).max(100),
           scopes: z.array(z.enum(PERMISSIONS)).min(1),
           printerIds: z.array(z.string()).nullable().optional(),
+          targetIds: z.array(z.string()).nullable().optional(),
           expiresAt: z.string().optional(),
           confirmPrints: z.boolean().optional(),
         }),

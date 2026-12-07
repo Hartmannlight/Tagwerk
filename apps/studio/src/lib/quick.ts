@@ -13,6 +13,10 @@ export interface QuickStyle {
   border: boolean;
   invert: boolean;
   date: boolean;
+  /** cable flags: side B upright instead of upside down (user feedback 2026-12-06) */
+  flagUpright: boolean;
+  /** cable flags: text turned 90° clockwise */
+  flagRotate: boolean;
 }
 
 export const DEFAULT_STYLE: QuickStyle = {
@@ -21,10 +25,12 @@ export const DEFAULT_STYLE: QuickStyle = {
   border: false,
   invert: false,
   date: false,
+  flagUpright: false,
+  flagRotate: false,
 };
 
 export const isDefaultStyle = (s: QuickStyle) =>
-  !s.bold && s.align === null && !s.border && !s.invert && !s.date;
+  !s.bold && s.align === null && !s.border && !s.invert && !s.date && !s.flagUpright && !s.flagRotate;
 
 export function quickFormat(id: string): QuickFormat {
   return QUICK_FORMATS.find((q) => q.id === id) ?? QUICK_FORMATS[0]!;
@@ -33,7 +39,23 @@ export function quickFormat(id: string): QuickFormat {
 function mapText(n: LabelNode, fn: (t: Extract<LabelNode, { type: "text" }>) => LabelNode): LabelNode {
   if (n.type === "text") return fn(n);
   if (n.type === "frame") return { ...n, children: n.children.map((c) => mapText(c, fn)) };
+  if (n.type === "cableFlag") return { ...n, face: mapText(n.face, fn) as FrameNode };
   return n;
+}
+
+function mapFlags(n: LabelNode, fn: (f: Extract<LabelNode, { type: "cableFlag" }>) => LabelNode): LabelNode {
+  if (n.type === "cableFlag") return fn(n);
+  if (n.type === "frame") return { ...n, children: n.children.map((c) => mapFlags(c, fn)) };
+  return n;
+}
+
+/** Cable flag options: side B upright or upside down, text turned 90° clockwise (QR stays upright). */
+export function flagOptions(root: FrameNode, upright: boolean, rotate: boolean): FrameNode {
+  return mapFlags(root, (f) => ({
+    ...f,
+    ...(upright ? { faceBRotation: 0 as const } : {}),
+    ...(rotate ? { face: mapText(f.face, (t) => ({ ...t, rotation: 90 })) as FrameNode } : {}),
+  })) as FrameNode;
 }
 
 /** Applies the toolbar to a quick format. Unmodified formats are printed by template reference instead (see buildPrintBody). */
@@ -41,7 +63,7 @@ export function styledDocument(qf: QuickFormat, s: QuickStyle): LabelDocument {
   const base = structuredClone(qf.document);
   if (isDefaultStyle(s)) return base;
   const page = base.pages[0]!;
-  let root: FrameNode = page.root;
+  let root: FrameNode = flagOptions(page.root, s.flagUpright, s.flagRotate);
   root = mapText(root, (t) => ({
     ...t,
     ...(s.align ? { alignH: s.align } : {}),

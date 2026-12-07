@@ -21,6 +21,7 @@ import { authRoutes } from "./routes/auth.ts";
 import { jobRoutes } from "./routes/jobs.ts";
 import { nodeRoutes, nodeSocket } from "./routes/nodes.ts";
 import { printerRoutes } from "./routes/printers.ts";
+import { integrationRoutes } from "./routes/integrations.ts";
 import { systemRoutes } from "./routes/system.ts";
 import { templateRoutes } from "./routes/templates.ts";
 import multipart from "@fastify/multipart";
@@ -137,6 +138,7 @@ export async function buildApp(hub: Hub): Promise<FastifyInstance> {
       printerRoutes(api, hub);
       nodeRoutes(api, hub);
       systemRoutes(api, hub);
+      integrationRoutes(api, hub);
       api.get("/openapi.json", { config: { public: true }, schema: { hide: true } }, async () =>
         app.swagger(),
       );

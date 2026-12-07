@@ -2,6 +2,7 @@
 // copy that the store produced (see store.ts), so helpers mutate in place.
 import type {
   AbsBox,
+  FieldDef,
   FrameNode,
   LabelDocument,
   LabelNode,
@@ -40,6 +41,26 @@ export function find(doc: LabelDocument, id: string): Located | null {
       hit = { node: n, parent: parent.type === "frame" ? parent : null, index: kids.indexOf(n), pageIdx: p };
     });
     if (hit) return hit;
+  }
+  return null;
+}
+
+/** D-171: the list field whose elements `id` is repeated for (an ancestor frame with `repeat`), else null. */
+export function repeatScope(doc: LabelDocument, id: string): FieldDef | null {
+  for (const p of doc.pages) {
+    let found: FieldDef | null | undefined;
+    const visit = (n: LabelNode, scope: FieldDef | null) => {
+      if (found !== undefined) return;
+      if (n.id === id) {
+        found = scope;
+        return;
+      }
+      if (n.type !== "frame") return;
+      const inner = n.repeat ? (doc.fields.find((f) => f.key === n.repeat!.field && f.type === "list") ?? scope) : scope;
+      n.children.forEach((c) => visit(c, inner));
+    };
+    visit(p.root, null);
+    if (found !== undefined) return found;
   }
   return null;
 }
@@ -218,4 +239,74 @@ export function emptyDocument(): LabelDocument {
       },
     ],
   };
+}
+
+// ------------------------------------------------------------------------------------------------ splitting (grid)
+
+/** An empty flow cell: shares the space evenly with its siblings and centers what is put into it. */
+export function emptyCell(doc: LabelDocument, taken: Set<string> = allIds(doc)): FrameNode {
+  return {
+    id: freshId(doc, "frame", taken),
+    type: "frame",
+    name: "Zelle",
+    layout: { mode: "flow", direction: "column", gap: 0.5, justify: "center", align: "stretch" },
+    flex: { grow: 1, shrink: 1, basis: 0 },
+    children: [],
+  };
+}
+
+export const isEmptyFrame = (n: LabelNode | undefined): n is FrameNode => n?.type === "frame" && n.children.length === 0;
+
+/**
+ * Splits a node into `count` cells side by side (`row`) or stacked (`column`), user feedback 2026-12-06:
+ * - an empty frame (or the root) gets `count` empty cells; a root with content keeps it in the first cell;
+ * - any other node is wrapped in a new flow frame together with `count − 1` empty cells.
+ * Returns the id of the frame that now holds the cells.
+ */
+export function splitNode(doc: LabelDocument, id: string, dir: "row" | "column", count: number, dividers = false): string | null {
+  const at = find(doc, id);
+  if (!at) return null;
+  const taken = allIds(doc);
+  const cells = (n: number) => Array.from({ length: n }, () => emptyCell(doc, taken));
+  const layout = { mode: "flow" as const, direction: dir, gap: 1, align: "stretch" as const, ...(dividers ? { dividers: { widthMm: 0.3 } } : {}) };
+  const node = at.node;
+  if (node.type === "frame" && (node.children.length === 0 || !at.parent)) {
+    if (node.children.length) {
+      // root with content: the content moves into the first cell (keeping the root's layout there)
+      const first = emptyCell(doc, taken);
+      first.layout = node.layout;
+      first.children = node.children;
+      for (const c of first.children) if (node.layout.mode === "flow" && !c.flex) c.flex = { grow: 1 };
+      node.children = [first, ...cells(count - 1)];
+    } else node.children = cells(count);
+    node.layout = layout;
+    return node.id;
+  }
+  if (!at.parent) return null;
+  const wrapper: FrameNode = {
+    id: freshId(doc, "frame", taken),
+    type: "frame",
+    layout,
+    children: [],
+    ...(node.flex ? { flex: node.flex } : { flex: { grow: 1, shrink: 1, basis: 0 } }),
+    ...(node.box ? { box: node.box } : {}),
+  };
+  delete node.box;
+  // the existing element gets a cell of its own, so hiding it (hideWhenEmpty, visibleWhen) keeps the grid intact
+  const own = emptyCell(doc, taken);
+  own.name = undefined;
+  node.flex = { grow: 1, ...(node.flex?.aspectRatio ? { aspectRatio: node.flex.aspectRatio } : {}) };
+  own.children = [node];
+  wrapper.children = [own, ...cells(count - 1)];
+  at.parent.children.splice(at.index, 1, wrapper);
+  return wrapper.id;
+}
+
+/** 2×2 (or rows×cols) grid in the given node. */
+export function gridNode(doc: LabelDocument, id: string, rows: number, cols: number): string | null {
+  const outer = splitNode(doc, id, "column", rows);
+  if (!outer) return null;
+  const f = find(doc, outer)!.node as FrameNode;
+  for (const c of [...f.children]) splitNode(doc, c.id, "row", cols);
+  return outer;
 }

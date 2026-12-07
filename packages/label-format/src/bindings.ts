@@ -159,7 +159,7 @@ export function hasBindings(s: string): boolean {
 }
 
 /** Static check of a template against known field keys; returns diagnostics (unknown_reference, unknown_filter, binding_syntax). */
-export function checkTemplate(input: string, fieldKeys: Set<string>, where: Partial<Diagnostic> = {}): Diagnostic[] {
+export function checkTemplate(input: string, fieldKeys: Set<string>, where: Partial<Diagnostic> = {}, itemKeys?: Set<string>): Diagnostic[] {
   const diags: Diagnostic[] = [];
   let segs: Segment[];
   try {
@@ -171,7 +171,7 @@ export function checkTemplate(input: string, fieldKeys: Set<string>, where: Part
   for (const s of segs) {
     if (s.kind !== "expr") continue;
     const root = s.expr.path[0]!;
-    if (!isKnownPath(s.expr.path, fieldKeys)) {
+    if (!isKnownPath(s.expr.path, fieldKeys, itemKeys)) {
       diags.push({ severity: "error", code: "unknown_reference", message: `Unbekannte Referenz "${s.expr.path.join(".")}"`, ...where, details: { path: s.expr.path.join(".") } });
     }
     void root;
@@ -200,8 +200,11 @@ const BUILTIN_PATHS: Record<string, string[] | "any" | null> = {
   job: ["id"],
 };
 
-export function isKnownPath(path: string[], fieldKeys: Set<string>): boolean {
+/** itemKeys: inside a repeat frame (D-171) the element's field keys – then `item.<key>` and `repeat.index|count` exist. */
+export function isKnownPath(path: string[], fieldKeys: Set<string>, itemKeys?: Set<string>): boolean {
   const root = path[0]!;
+  if (itemKeys && root === "item") return path.length === 2 && itemKeys.has(path[1]!);
+  if (itemKeys && root === "repeat") return path.length === 2 && (path[1] === "index" || path[1] === "count");
   if (root in BUILTIN_PATHS) {
     const sub = BUILTIN_PATHS[root];
     if (sub === null) return path.length === 1;

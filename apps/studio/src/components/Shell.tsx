@@ -1,6 +1,6 @@
 import { Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutTemplate, ListChecks, LogOut, Moon, Network, Printer as PrinterIcon, Tag, Languages } from "lucide-react";
+import { LayoutTemplate, ListChecks, LogOut, Moon, Network, Printer as PrinterIcon, Tag, Languages, Plug, Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useEffect } from "react";
 import { get, post, type Me, type Page, type Printer } from "../lib/api.ts";
@@ -38,7 +38,13 @@ export function Shell() {
     { to: "/templates", label: t("nav.templates"), icon: LayoutTemplate },
     { to: "/jobs", label: t("nav.jobs"), icon: ListChecks },
     { to: "/printers", label: t("nav.printers"), icon: PrinterIcon },
-    ...(isAdmin ? [{ to: "/nodes", label: t("nav.nodes"), icon: Network }] : []),
+    ...(isAdmin
+      ? [
+          { to: "/nodes", label: t("nav.nodes"), icon: Network },
+          { to: "/integrations", label: t("nav.integrations"), icon: Plug },
+          { to: "/system", label: t("nav.system"), icon: Settings },
+        ]
+      : []),
   ] as const;
 
   async function logout() {
@@ -93,13 +99,13 @@ export function Shell() {
       <main className="min-w-0 flex-1 pb-16 md:pb-0">
         <Outlet />
       </main>
-      <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t border-zinc-200 bg-white md:hidden dark:border-zinc-800 dark:bg-zinc-900">
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex overflow-x-auto border-t border-zinc-200 bg-white md:hidden dark:border-zinc-800 dark:bg-zinc-900">
         {links.map((l) => (
           <Link
             key={l.to}
             to={l.to}
             activeOptions={{ exact: l.to === "/" }}
-            className="flex flex-1 flex-col items-center gap-0.5 py-2 text-xs data-[status=active]:text-blue-600"
+            className="flex min-w-16 flex-1 flex-col items-center gap-0.5 py-2 text-xs data-[status=active]:text-blue-600"
           >
             <l.icon size={18} /> {l.label}
           </Link>
@@ -107,7 +113,7 @@ export function Shell() {
         <button
           type="button"
           onClick={logout}
-          className="flex flex-1 flex-col items-center gap-0.5 py-2 text-xs"
+          className="flex min-w-16 flex-1 flex-col items-center gap-0.5 py-2 text-xs"
         >
           <LogOut size={18} /> {t("nav.logout")}
         </button>

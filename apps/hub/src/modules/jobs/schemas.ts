@@ -30,6 +30,15 @@ export const PrintBodySchema = z
   .refine((b) => !(b.data && b.records), { message: "höchstens eins von data/records", path: ["data"] });
 export type PrintBody = z.infer<typeof PrintBodySchema>;
 
+/** POST /print/batch (D-169): a label set – up to 100 print requests created together. */
+export const BatchBodySchema = z.object({
+  title: z.string().max(200).optional(),
+  items: z.array(PrintBodySchema).min(1).max(100),
+  /** default for items that do not set it */
+  confirmWarnings: z.boolean().optional(),
+});
+export type BatchBody = z.infer<typeof BatchBodySchema>;
+
 export const RenderBodySchema = z
   .object({
     template: z.string().min(1).max(200).optional(),
@@ -67,5 +76,17 @@ export const JobListQuerySchema = z.object({
   to: z.string().optional(),
   q: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
+  cursor: z.string().optional(),
+});
+
+/** POST /render/batch (D-169): previews of a whole label set, as one PDF or as JSON per item. */
+export const RenderBatchBodySchema = z.object({
+  items: z.array(RenderBodySchema).min(1).max(100),
+});
+
+export const BatchListQuerySchema = z.object({
+  mine: z.coerce.boolean().optional(),
+  q: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
   cursor: z.string().optional(),
 });

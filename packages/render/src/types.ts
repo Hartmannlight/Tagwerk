@@ -57,6 +57,8 @@ export interface LayoutEntry {
   resolvedText?: string;
   appliedFontSizeMm?: number;
   lines?: number;
+  /** set for cut lines (D-170) */
+  role?: "cut";
 }
 
 export interface LayoutResult {

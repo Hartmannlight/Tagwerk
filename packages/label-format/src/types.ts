@@ -115,6 +115,18 @@ export interface FrameNode extends NodeBase {
   fill?: "none" | "black" | "white";
   clip?: boolean;
   children: LabelNode[];
+  /**
+   * D-171: the children are repeated once per element of a list field, in order, inside this frame's layout.
+   * Inside, `{{item.<key>}}` reads the element and `{{repeat.index}}`/`{{repeat.count}}` count from 1.
+   */
+  repeat?: RepeatSpec;
+}
+
+export interface RepeatSpec {
+  /** key of a field of type "list" */
+  field: string;
+  /** at most this many elements are drawn (the rest is reported as repeat_truncated) */
+  max?: number;
 }
 
 export interface FlowLayout {
@@ -124,7 +136,7 @@ export interface FlowLayout {
   justify?: "start" | "center" | "end" | "space-between" | "space-around" | "space-evenly";
   align?: "start" | "center" | "end" | "stretch";
   wrap?: boolean;
-  dividers?: { widthMm: Mm; dash?: Dash; insetMm?: Mm };
+  dividers?: { widthMm: Mm; dash?: Dash; insetMm?: Mm; role?: "cut" };
 }
 
 export interface AbsoluteLayout {
@@ -239,6 +251,8 @@ export interface LineNode extends NodeBase {
   widthMm: Mm;
   dash?: Dash;
   cap?: "butt" | "round";
+  /** "cut": a line to cut along with scissors/a cutter (D-170) – dashed by default, reported in the layout */
+  role?: "cut";
 }
 
 export interface PathNode extends NodeBase {
@@ -305,7 +319,8 @@ export type FieldType =
   | "enum"
   | "url"
   | "image"
-  | "rows";
+  | "rows"
+  | "list";
 
 export interface FieldDef {
   key: string;
@@ -325,6 +340,8 @@ export interface FieldDef {
   group?: string;
   order?: number;
   sourceHint?: string;
+  /** type "list": the fields of one element (no nested lists), D-171 */
+  itemFields?: FieldDef[];
 }
 
 export interface TemplateMeta {

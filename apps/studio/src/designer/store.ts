@@ -4,7 +4,7 @@
 import { create } from "zustand";
 import type { LabelDocument } from "@tagwerk/label-format";
 
-export type Tool = "select" | "text" | "barcode" | "image" | "rect" | "ellipse" | "line" | "frame";
+export type Tool = "select" | "text" | "qr" | "barcode" | "image" | "rect" | "ellipse" | "line" | "frame";
 
 export interface DesignerState {
   doc: LabelDocument;

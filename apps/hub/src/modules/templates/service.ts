@@ -309,8 +309,26 @@ export class TemplateService {
       version: v,
       contractChanged: change.changed,
       contract: change,
-      affectedClients: [] as string[],
+      affectedClients: change.changed ? this.clients(id).map((c) => c.name) : [],
     };
+  }
+
+  /** API keys that printed or rendered this template in the last `days` days (contract warning, spec 6.3). */
+  clients(id: string, days = 90) {
+    const since = new Date(Date.now() - days * 86_400_000).toISOString();
+    return this.db
+      .select({
+        id: schema.apiKeys.id,
+        name: schema.apiKeys.name,
+        lastUsedAt: sql<string>`max(${schema.jobs.createdAt})`,
+        jobs: sql<number>`count(*)`,
+      })
+      .from(schema.jobs)
+      .innerJoin(schema.apiKeys, eq(schema.apiKeys.id, schema.jobs.apiKeyId))
+      .where(and(eq(schema.jobs.templateId, id), sql`${schema.jobs.createdAt} >= ${since}`, sql`${schema.apiKeys.revokedAt} is null`))
+      .groupBy(schema.apiKeys.id)
+      .orderBy(desc(sql`max(${schema.jobs.createdAt})`))
+      .all();
   }
 
   patch(

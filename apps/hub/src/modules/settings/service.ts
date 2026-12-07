@@ -10,6 +10,10 @@ export interface HubSettings {
   defaultMaxLabelsPerJob: number;
   /** stricter limit for system-printer jobs (spec 9.5: accidental multi-page PDFs, D-147) */
   ippMaxLabelsPerJob: number;
+  /** webhooks may target loopback/private addresses (spec 6.5; default true: home network) */
+  allowPrivateWebhookTargets: boolean;
+  /** requests per minute and API key (spec 6.2) */
+  apiKeyRateLimitPerMinute: number;
 }
 
 export class SettingsService {
@@ -25,6 +29,8 @@ export class SettingsService {
       showTestPrinter: true,
       defaultMaxLabelsPerJob: 50,
       ippMaxLabelsPerJob: 20,
+      allowPrivateWebhookTargets: true,
+      apiKeyRateLimitPerMinute: 600,
       ...defaults,
     };
   }

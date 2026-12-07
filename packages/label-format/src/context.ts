@@ -13,6 +13,24 @@ export interface DataScope {
   labelHeightMm: number;
 }
 
+/** D-171: context inside one element of a repeat frame – `item.<key>` and `repeat.index|count`, everything else from outside. */
+export function itemEvalContext(outer: EvalContext, item: Record<string, unknown>, index: number, count: number, itemFields: FieldDef[] = []): EvalContext {
+  const defaults = new Map(itemFields.filter((f) => f.default !== undefined).map((f) => [f.key, f.default]));
+  return {
+    locale: outer.locale,
+    timeZone: outer.timeZone,
+    lookup(path) {
+      const [root, sub] = path;
+      if (root === "item") {
+        if (sub === undefined) return undefined;
+        return Object.prototype.hasOwnProperty.call(item, sub) ? item[sub] : defaults.get(sub);
+      }
+      if (root === "repeat") return sub === "index" ? index : sub === "count" ? count : undefined;
+      return outer.lookup(path);
+    },
+  };
+}
+
 export function makeEvalContext(scope: DataScope): EvalContext {
   const fieldMap = new Map(scope.fields.map((f) => [f.key, f]));
   return {
@@ -89,6 +107,12 @@ export function sampleData(doc: LabelDocument): Record<string, unknown> {
   for (const f of doc.fields) {
     if (f.sample !== undefined) out[f.key] = f.sample;
     else if (f.default !== undefined) out[f.key] = f.default;
+    else if (f.type === "list") {
+      // D-171: two example elements so a repeat frame shows its rhythm in the designer
+      out[f.key] = [1, 2].map((i) =>
+        Object.fromEntries((f.itemFields ?? []).map((it) => [it.key, it.sample ?? it.default ?? `${it.label} ${i}`])),
+      );
+    }
   }
   return out;
 }

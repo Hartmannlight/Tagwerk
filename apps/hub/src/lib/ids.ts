@@ -15,7 +15,9 @@ export type IdPrefix =
   | "act"
   | "aud"
   | "drf"
-  | "npt";
+  | "npt"
+  | "dlv"
+  | "bat";
 export const newId = (prefix: IdPrefix) => `${prefix}_${ulid()}`;
 /** short job id (8 chars) for {{job.id}} */
 export const shortJobId = (jobId: string) => jobId.slice(-8);

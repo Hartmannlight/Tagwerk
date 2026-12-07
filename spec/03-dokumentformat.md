@@ -104,6 +104,7 @@ interface FrameNode extends NodeBase {
   fill?: "none" | "black" | "white";     // Default none
   clip?: boolean;                        // Default true
   children: Node[];
+  repeat?: { field: string; max?: number };   // D-171: Kinder einmal je Element eines list-Felds
 }
 interface FlowLayout {
   mode: "flow";
@@ -112,12 +113,14 @@ interface FlowLayout {
   justify?: "start" | "center" | "end" | "space-between" | "space-around" | "space-evenly";
   align?: "start" | "center" | "end" | "stretch";                  // Default stretch
   wrap?: boolean;                                                  // Default false
-  dividers?: { widthMm: Mm; dash?: [Mm, Mm]; insetMm?: Mm };       // Linien zwischen sichtbaren Kindern, mittig in der Lücke
+  dividers?: { widthMm: Mm; dash?: [Mm, Mm]; insetMm?: Mm; role?: "cut" };  // Linien zwischen sichtbaren Kindern, mittig in der Lücke; role wie LineNode.role (D-170)
 }
 interface AbsoluteLayout { mode: "absolute" }
 ```
 
 `flow` wird 1:1 auf **Yoga** (Flexbox) abgebildet; Yoga ist die normative Layout-Semantik. Kinder eines `absolute`-Rahmens werden nach `box` platziert, in Dokumentreihenfolge gezeichnet (später = oben).
+
+**Wiederholung (D-171).** Ein `flow`-Rahmen mit `repeat` zeichnet seine Kinder einmal je Element des Felds `repeat.field` (Typ `list`), in Reihenfolge, im eigenen Layout (Richtung, Lücke, `dividers`). Innerhalb gelten `{{item.<key>}}` (Wert des Elements bzw. Default des Element-Felds) und `{{repeat.index}}`/`{{repeat.count}}` (ab 1); alle übrigen Bindungen sehen die äußeren Felder. Regeln: nur in `flow`-Rahmen, nicht verschachtelt, Bilder aus `item.*` (noch) nicht. Mehr als `max` (höchstens 200) Elemente → Warnung `repeat_truncated`, der Rest entfällt. Das erste Element behält die Knoten-IDs, weitere bekommen das Präfix `<n>~` (Layout-Ergebnis). Eine leere Liste zeichnet nichts.
 
 ### 3.3.2 Text
 
@@ -203,6 +206,7 @@ interface LineNode extends NodeBase {
   type: "line";
   direction: "horizontal" | "vertical" | "diagonal-down" | "diagonal-up";   // innerhalb der eigenen Box
   widthMm: Mm; dash?: [Mm, Mm]; cap?: "butt" | "round";
+  role?: "cut";   // Schnittlinie (D-170): ohne dash gestrichelt 1,2/0,8 mm; Studio/PDF kennzeichnen sie, Hub meldet ihre Lage
 }
 interface PathNode extends NodeBase {
   type: "path";
@@ -312,7 +316,7 @@ interface FieldDef {
   key: string;                 // /^[a-z][a-z0-9_]{0,63}$/
   label: string;
   type: "text" | "multiline" | "number" | "integer" | "boolean" | "date" | "datetime"
-      | "enum" | "url" | "image" | "rows";
+      | "enum" | "url" | "image" | "rows" | "list";
   required: boolean;
   default?: unknown;
   placeholder?: string;
@@ -320,14 +324,16 @@ interface FieldDef {
   options?: { value: string; label: string }[];   // enum
   pattern?: string;                               // text: ECMAScript-Regex, vollständiger Treffer
   minLength?: number; maxLength?: number;          // text/multiline
-  min?: number; max?: number;                      // number/integer
+  min?: number; max?: number;                      // number/integer; list: Anzahl Elemente
   sample?: unknown;                                // Beispielwert für Vorschau/Thumbnail
   group?: string; order?: number;                  // Formularaufbau
   sourceHint?: string;                             // Freitext-Hinweis für Integrationen, z. B. "item.location.path"
+  itemFields?: FieldDef[];                         // list: Felder eines Elements (ohne weitere Listen)
 }
 ```
 - `image`-Werte: `{ assetId }`, Data-URL (PNG/JPEG/WebP, ≤ 5 MB) oder HTTPS-URL (nur wenn Admin-Einstellung `allowRemoteImages` aktiv; Hub lädt mit 5 s Timeout, ≤ 5 MB).
 - `rows`-Werte: `string[][]`.
+- `list`-Werte (D-171): Array von Objekten nach `itemFields`; jedes Element wird wie ein eigener Datensatz geprüft, Fehlerpfad `feld[i].key` (ab 0). Ohne `sample` erzeugt die Vorschau zwei Beispiel-Elemente. Der Vertrags-Hash bezieht die Element-Felder ein; inkompatible Änderungen der Element-Felder zählen als Typänderung.
 - Datenvalidierung erzeugt pro Feld Fehler mit Code (`required`, `type`, `pattern`, `range`, `length`, `option`).
 
 ## 3.7 Vorlagen-Metadaten (außerhalb des Dokuments, im Hub gespeichert)

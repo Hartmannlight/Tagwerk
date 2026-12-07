@@ -17,6 +17,8 @@ React-SPA, vom Hub unter `/` ausgeliefert (gleiche Origin wie die API). Sprache 
 | `/media` | Medienprofile und Rollen | admin; Rollenwechsel auch operator |
 | `/stats` | Statistik | admin, designer, operator |
 | `/admin/*` | Benutzer, API-Keys, Webhooks, Nodes, Ziele, Zähler, Schriften, Einstellungen, Audit, Backup | admin |
+
+Umsetzungsstand (D-166): Ziele, API-Keys und Webhooks liegen unter `/integrations` (Reiter), Backup unter `/system`, Nodes unter `/nodes`; der Menüpunkt der Startseite heißt „Schnelldruck“.
 | `/kiosk/:printerId` | Kiosk-Schnelldruck ohne Navigation | kiosk |
 
 Desktop: linke Seitenleiste; Mobil: untere Tab-Leiste (Drucken, Vorlagen, Aufträge, Drucker, Mehr). Oben rechts: Status-Chip des Standarddruckers (Farbe = Zustand, Tooltip = Rolle + Restbestand), Benutzer-Menü.
@@ -27,15 +29,15 @@ Echtzeit: eine SSE-Verbindung pro Tab (`/api/v1/events`), aktualisiert TanStack-
 
 ## 10.2 Schnelldruck (`/`)
 
-Aufbau (Desktop zweispaltig, mobil gestapelt):
+Aufbau (Desktop dreispaltig unter der Druckerleiste: *Was drucken?* | *Inhalt* | *Vorschau + Drucken + zuletzt gedruckt*; mobil gestapelt – D-167):
 1. **Druckerleiste:** Drucker-Auswahl (zuletzt genutzt, merkt sich pro Benutzer serverseitig), eingelegte Rolle mit Maßen und Restbalken, Status. Klick auf Rolle → Rollenwechsel-Dialog.
-2. **Format-Leiste:** Schnellformate (3.9) als Icon-Buttons; zuletzt genutzte Vorlagen als Chips; „Vorlage…“ öffnet Suche.
+2. **„Was drucken?“** (D-167): eine Liste mit Suche – Schnellformate (3.9) als Kacheln, darunter „Meine Vorlagen“ mit Vorschaubild (passend zur eingelegten Rolle zuerst, dann Favoriten und meistgedruckte; ohne Suche höchstens 8), Links „Alle Vorlagen“ und „Vorlage gestalten“. Eine gewählte Vorlage wird direkt hier ausgefüllt (Formular aus ihren Feldern mit Standardwerten) und gedruckt; Serie/Tabelle über den Link zur Vorlagenseite. Beim Kabelfähnchen zusätzlich: Text um 90° drehen, zweite Seite auf dem Kopf (Standard) oder aufrecht; das Textfeld ist mehrzeilig.
 3. **Eingabe:** großes mehrzeiliges Textfeld (Autofokus). Bei Formaten mit mehreren Feldern: kompaktes Formular aus den Feldern. Bilder per Einfügen/Drop/Dateiwahl (ersetzt Inhalt im Bildformat bzw. wechselt automatisch zu `qf-image`). Eine eingefügte URL schlägt „Als QR?“ vor.
 4. **Vorschau:** Etikett in echter Proportion auf Medienfarbe mit Eckenradius; Umschalter „Druckansicht (1-Bit)“; Zoom; bei Serien Blättern. Diagnosen als Hinweiszeile unter der Vorschau.
 5. **Werkzeuge:** fett, Ausrichtung (links/mitte/rechts), Rahmen, invertiert, Schrift (Liste: Inter, Mono, zuletzt genutzte), „+ Datum“, „+ Zähler“ (Auswahl benannter Zähler), Kopien (Stepper).
 6. **Drucken-Button** (`Enter`; bei mehrzeiligem Text `Strg+Enter`). Toast mit Job-Fortschritt und Link. Bei Hold: Dialog direkt hier (z. B. „Vorlage 50×25, eingelegt 40×30 – Einpassen / Füllen / Abbrechen“).
 7. **Serie:** Aufklappbereich „Serie“: Modus *Bereich* (Präfix, Start, Ende, Schritt, Stellen) oder *Tabelle* (Einfügen aus Excel/CSV, Spaltenzuordnung zu Feldern, erste Zeile = Überschrift erkennbar). Anzeige „N Etiketten“; Druck erfordert Bestätigung ab 10.
-8. **Verlauf** (Seitenleiste/Schublade): letzte Schnelldrucke mit Miniatur (Artefakt), „erneut drucken“ (identisch), „bearbeiten“ (lädt Dokument + Daten).
+8. **Verlauf** (rechte Spalte unter dem Drucken-Button, „Zuletzt gedruckt“, 4 Einträge, „Mehr anzeigen“): letzte Schnelldrucke mit Miniatur (Artefakt), „erneut drucken“ (identisch), „bearbeiten“ (lädt Dokument + Daten).
 9. **„Als Vorlage speichern“:** Dialog mit Name, Tags; markierbare Texte werden zu Feldern (Vorschlag: Inhalte des Textfelds → Feld `text`).
 
 Die Schnelldruck-Gestaltung ist intern ein `LabelDocument` (Schnellformat-Vorlage + Daten bzw. modifiziertes Dokument) – kein Sonderformat.
@@ -49,7 +51,7 @@ Die Schnelldruck-Gestaltung ist intern ein `LabelDocument` (Schnellformat-Vorlag
 - Import per Drag & Drop einer `.tagwerk.json`.
 
 **Vorlagendetail (`/templates/:id`):**
-- Tab *Drucken*: Formular aus `fields` (Typ → Eingabe: Text, Textarea, Zahl, Checkbox, Datum, Auswahl, Bild-Upload, Tabelle), Pflichtfelder markiert, Validierung live; Vorschau live auf dem gewählten Drucker/Medium; Kopien; Serienmodus wie 10.2.
+- Tab *Drucken*: Formular aus `fields` (Typ → Eingabe: Text, Textarea, Zahl, Checkbox, Datum, Auswahl, Bild-Upload, Tabelle, Liste – Zeilen mit einer Spalte je Element-Feld, „+ Eintrag“, Entfernen, „Aus Tabelle einfügen“ (D-171)), Pflichtfelder markiert, Validierung live; Vorschau live auf dem gewählten Drucker/Medium; Kopien; Serienmodus wie 10.2.
 - Tab *Vorschau-Matrix*: dieselben Beispieldaten auf allen empfohlenen Medienprofilen und frei wählbaren Größen nebeneinander.
 - Tab *Versionen*: Liste mit Änderungsnotiz, Autor, Vertragsänderung-Markierung; Diff der Felder; Version wiederherstellen (= neue Version).
 - Tab *Integration*: Feldvertrag (Tabelle + JSON-Schema), Beispiel-`curl`, Nutzung durch API-Keys/Ziele (letzte 90 Tage).
@@ -76,7 +78,13 @@ Dokument-Panel (nichts ausgewählt): `fixed` vs. `flexible`, Designgröße, Min/
 ### Bearbeiten in `flow`-Rahmen
 - Kinder per Drag im Canvas oder Baum umsortieren (Einfügemarke).
 - Inspektor des Rahmens: Richtung, Abstand, Ausrichtung, Verteilung, Umbruch, Trennlinien, Innenabstand.
-- Inspektor des Kindes: „Füllen“ (grow), feste Größe (basis), Min/Max, Seitenverhältnis, Ausrichtung selbst.
+- Inspektor des Kindes: „Füllen“ (grow); feste Größe (basis), Min/Max, Seitenverhältnis, Ausrichtung selbst unter „Erweitert“.
+- **Aufteilen** (D-166): Werkzeugleiste „In 2/3 Spalten“, „In 2/3 Zeilen“, „2 × 2 Raster“ für die Auswahl (ohne Auswahl: die Seite). Ein leerer Rahmen bzw. die Wurzel erhält gleich große leere Zellen (Inhalt der Wurzel wandert in die erste Zelle); jedes andere Element bekommt eine eigene Zelle und wird mit leeren Zellen in einen neuen Flow-Rahmen gepackt (D-167), damit das Raster stehen bleibt, wenn es ausgeblendet wird. Leere Zellen sind im Canvas markiert („+ leer“); ist eine ausgewählt, bietet der Inspektor „Inhalt einfügen“: Text, Feld, QR-Code, Strichcode, Bild (legt Bild-Feld an), Linie.
+- Klick im Canvas wählt bevorzugt Inhalte (Text, Code, Bild …) statt Rahmen; nur ein Klick auf freie Fläche wählt die Zelle (D-168).
+- **Trennlinien ziehen** (D-167): Zwischen zwei benachbarten Zellen, die sich den Platz über `grow` teilen (`basis` 0), liegt eine ziehbare Linie; Ziehen verteilt die `grow`-Werte der beiden neu (Summe bleibt), rastet in 5-%-Schritten ein (Alt: frei), mindestens 5 % je Zelle, Anzeige „60 % | 40 %“.
+- Ein im Editor ausgeblendetes Element (Auge im Ebenen-Baum) behält seinen Platz; es wird nur nicht gezeichnet (D-167).
+- **Wiederholen** (D-171): Inspektor des Rahmens „Wiederholen für“ (Listenfeld wählen, „Höchstens“); ohne Listenfeld bietet er „Listenfeld anlegen“ an. Der Canvas zeigt alle Einträge der Beispieldaten (ohne `sample` zwei Beispiel-Einträge); bearbeitet wird nur der erste, die Kopien sind nicht auswählbar. Im Text-Inspektor erscheinen innerhalb der Wiederholung zusätzlich die Felder des Eintrags als Chips (`{{item.key}}`) und „1/n“ (`{{repeat.index}}/{{repeat.count}}`). Im Reiter „Felder“ hat ein Listenfeld den Editor „Felder je Eintrag“ (Schlüssel, Typ, Bezeichnung, Pflicht; Umbenennen schreibt `{{item.…}}` mit um) und Min/Max-Anzahl.
+- **Schnittlinien** (D-170): Häkchen „Schnittlinie“ an Linien und „Trennlinien: Schnittlinie“ am Rahmen; gestrichelt gezeichnet.
 - Element aus einem Flow-Rahmen in einen Absolute-Rahmen ziehen konvertiert die Platzierung (aktuelle Geometrie → `box`) und umgekehrt (`box` → `flex` mit `basis` = aktuelle Größe).
 - Rahmen-Modus umschalten (Flow ↔ Absolute) konvertiert die Kinder entsprechend (Geometrie bleibt optisch erhalten).
 
@@ -84,13 +92,14 @@ Dokument-Panel (nichts ausgewählt): `fixed` vs. `flexible`, Designgröße, Min/
 - Doppelklick = Inline-Bearbeitung (Overlay-Editor auf der Box; Vorschau aktualisiert live).
 - `{{` öffnet Autovervollständigung (Felder, eingebaute Variablen, Filter); unbekannte Referenzen rot unterstrichen.
 - „Neues Feld aus Auswahl“: markierten Text in ein Feld umwandeln.
+- Inspektor (D-166): Kasten „Felder (beim Drucken ausfüllen)“ mit kurzer Erklärung, den Feldern als Chips (Klick fügt `{{key}}` am Cursor bzw. am Ende ein) und „Neues Feld“; darunter Stil-Voreinstellungen (Titel, Normal, Klein, Code, Füllend), Schrift, Größe, Icons für fett/kursiv/unterstrichen, horizontale und vertikale Ausrichtung, „Größe automatisch anpassen“. Stärke, Zeilenhöhe, Laufweite, Schreibweise, Einpassen mit Min/Max, Max. Zeilen, Umbruch, Überlauf, Durchstreichen, „leer ausblenden“ unter „Erweitert“. Der Reiter „Felder“ erklärt oben, was Felder sind und wie Standardwerte ins Druckformular kommen. Darunter „Automatisch beim Drucken“ (D-168): Datum mit Formatauswahl (Beispiel mit heutigem Datum), Uhrzeit, Benutzer, Drucker, Rolle, Kopie x/y, Nr. in Serie – fügt die eingebauten Variablen aus 3.5 ein.
 - Schriftwahl: mitgelieferte, hochgeladene und **lokale Systemschriften** (Local Font Access API, Berechtigungsanfrage beim ersten Öffnen der Liste); Vorschau jeder Schrift im Namen.
 
 ### Weitere Elemente
 - Barcode: Symbologie, Wert (mit Bindungen), Fehlerkorrektur, Ruhezone, Klartext; Anzeige der tatsächlichen Modulgröße in Dots und mm.
 - Bild: Upload/Einfügen, Einpassung, Dither-Modus mit Live-Vorschau, Helligkeit/Kontrast, invertieren; Bindung an Bild-Feld.
 - SVG-Import: wird in `path`-/`shape`-Knoten umgewandelt (unterstützt: `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `g` mit Transformationen; nur schwarz/weiß/keine Füllung). Nicht Unterstütztes → Rasterbild mit Hinweis.
-- Kabelfähnchen: Assistent (Kabeldurchmesser, Wickelachse) mit Schemazeichnung.
+- Kabelfähnchen: Assistent (Kabeldurchmesser, Wickelachse, Zeilen 1–4 mit je einem Feld, Text um 90° drehen, zweite Seite auf dem Kopf) mit Schemazeichnung. Gedrehter Text: der Inhalt sitzt in einem um 90° gedrehten Flow-Rahmen, damit die Zeilenfolge lesbar bleibt.
 
 ### Zustand, Undo, Autosave
 - Editor-Zustand in Zustand-Store; jede Änderung als Immer-Patch → Undo/Redo unbegrenzt innerhalb der Sitzung; Zusammenfassung kontinuierlicher Gesten (ein Drag = ein Schritt).
@@ -98,10 +107,11 @@ Dokument-Panel (nichts ausgewählt): `fixed` vs. `flexible`, Designgröße, Min/
 - Mehrere Tabs/Benutzer: Speichern mit `expectedVersion`; Konflikt → Dialog (Überschreiben als neue Version / eigene Kopie / verwerfen).
 
 ### Tastaturkürzel
-`Strg+Z`/`Strg+Shift+Z`/`Strg+Y`, `Strg+S`, `Strg+C/V/X/D` (duplizieren), `Entf`, `Strg+G`, `Strg+Shift+G`, `Strg+A`, `Esc` (Auswahl aufheben/Werkzeug zurück), `V` (Auswahl), `T` (Text), `B` (Barcode), `I` (Bild), `R` (Rechteck), `E` (Ellipse), `L` (Linie), `F` (Rahmen), `Strg+0` (Zoom einpassen), `Strg+1` (100 % = 1 mm ≙ physische Größe nach Bildschirm-DPI-Kalibrierung), `Strg+P` (Testdruck), `Strg+K` (Palette). Werkzeugtasten nur ohne fokussiertes Eingabefeld.
+`Strg+Z`/`Strg+Shift+Z`/`Strg+Y`, `Strg+S`, `Strg+C/V/X/D` (duplizieren), `Entf`, `Strg+G`, `Strg+Shift+G`, `Strg+A`, `Esc` (Werkzeug zurück zur Auswahl, sonst Auswahl aufheben), `T` (Text), `Q` (QR-Code), `B` (Strichcode), `V`/`H` (Auswahl bzw. Seite durch eine senkrechte/waagerechte Linie in 2 teilen, mit Umschalt in 3), `G` (2 × 2 Raster), `I` (Bild), `R` (Rechteck), `E` (Ellipse), `L` (Linie), `F` (Rahmen), `Strg+0` (Zoom einpassen), `Strg+1` (100 % = 1 mm ≙ physische Größe nach Bildschirm-DPI-Kalibrierung), `Strg+P` (Testdruck), `Strg+K` (Palette). Werkzeugtasten nur ohne fokussiertes Eingabefeld. Ist eine leere Zelle ausgewählt, füllen `T`/`Q`/`B`/`I`/`L` sie sofort (D-167).
 
 ## 10.5 Aufträge (`/jobs`)
 - Oben **„Braucht Aufmerksamkeit“**: gehaltene Jobs (Grund in Klartext, Buttons je Grund: Einpassen/Füllen/Trotzdem drucken/Verwerfen), unklare Jobs (`unknown`: Erklärung „Der Drucker hat möglicherweise gedruckt. Bitte am Gerät prüfen.“, Etiketten-Miniaturen, Nachdruck-Dialog mit Auswahl ab welchem Etikett), fehlgeschlagene Jobs (Wiederholen).
+- **Etiketten-Sätze** (D-169): die letzten zehn Sätze mit Titel, Fortschrittsbalken und Zustand (läuft/angehalten/fertig/mit Fehlern); „Alle freigeben“, „Satz abbrechen“, „Satz nachdrucken“. Jobs eines Satzes tragen in der Liste die Marke „Satz“.
 - Liste mit Filtern (Zustand, Drucker, Quelle, Vorlage, Benutzer, Zeitraum), Live-Fortschritt.
 - Detail: Zeitachse der Zustände und Versuche, Diagnosen, alle Etiketten als Bilder, Daten (bei Berechtigung), Aktionen.
 

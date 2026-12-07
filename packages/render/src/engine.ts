@@ -6,6 +6,8 @@ import {
   evaluateRaw,
   evaluateTemplate,
   expandDocument,
+  itemEvalContext,
+  prefixIds,
   makeEvalContext,
   stringify,
   type BarcodeNode,
@@ -17,6 +19,7 @@ import {
   type ImageNode,
   type LabelDocument,
   type LabelNode,
+  type RepeatSpec,
   type Length,
   type Sides,
   type Span,
@@ -52,6 +55,10 @@ const TU = 100;
 const ELLIPSIS = "…";
 const DEFAULT_SIZE_MM = 4;
 const DEFAULT_LINE_HEIGHT = 1.15;
+/** upper bound of elements of one repeat frame (D-171) */
+const REPEAT_MAX = 200;
+/** default dash of a cut line (D-170), mm */
+const CUT_DASH: [number, number] = [1.2, 0.8];
 const CAP_HEIGHT_RATIO = 0.727;
 
 // ------------------------------------------------------------------------------------------------
@@ -392,6 +399,29 @@ export class RenderEngine {
     }
   }
 
+  /**
+   * D-171: the children of a repeat frame once per list element. The first element keeps the node ids (so the designer
+   * can select it), further ones are prefixed "<n>~" (n = 2, 3, …).
+   */
+  private resolveRepeat(n: FrameNode, rep: RepeatSpec, r: RNode, doc: LabelDocument, scope: DataScope, evalCtx: EvalContext, state: PageState) {
+    const raw = evalCtx.lookup([rep.field]);
+    const list = Array.isArray(raw) ? raw.filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x)) : [];
+    const max = Math.min(rep.max ?? REPEAT_MAX, REPEAT_MAX);
+    if (list.length > max)
+      state.diags.push({ severity: "warning", code: "repeat_truncated", message: `Nur ${max} von ${list.length} Einträgen gezeichnet`, nodeId: n.id, pageId: state.pageId, details: { drawn: max, total: list.length } });
+    const shown = list.slice(0, max);
+    const itemFields = doc.fields.find((f) => f.key === rep.field)?.itemFields;
+    shown.forEach((item, i) => {
+      const ctx = itemEvalContext(evalCtx, item, i + 1, shown.length, itemFields);
+      for (const c of n.children) {
+        const node = i === 0 ? c : prefixIds(c, `${i + 1}~`);
+        const rc = this.resolveNode(node, doc, scope, ctx, state);
+        if (rc) r.children.push(rc);
+      }
+    });
+    if (!shown.length) for (const c of n.children) state.entries.push(hiddenEntry(c, state.pageId));
+  }
+
   private resolveNode(n: LabelNode, doc: LabelDocument, scope: DataScope, evalCtx: EvalContext, state: PageState): RNode | null {
     if (n.visibleWhen && !evaluateCondition(n.visibleWhen, scope, evalCtx)) {
       state.entries.push(hiddenEntry(n, state.pageId));
@@ -400,6 +430,10 @@ export class RenderEngine {
     const r: RNode = { node: n, children: [], x: 0, y: 0, w: 0, h: 0, rot: normRot(n.rotation ?? 0), cw: 0, ch: 0 };
     switch (n.type) {
       case "frame":
+        if (n.repeat) {
+          this.resolveRepeat(n, n.repeat, r, doc, scope, evalCtx, state);
+          break;
+        }
         for (const c of n.children) {
           const rc = this.resolveNode(c, doc, scope, evalCtx, state);
           if (rc) r.children.push(rc);
@@ -835,6 +869,7 @@ export class RenderEngine {
       resolvedText: r.text,
       appliedFontSizeMm: r.appliedSizeMm,
       lines: r.lines,
+      ...(n.type === "line" && n.role === "cut" ? { role: "cut" as const } : {}),
     });
     const cf = (n as unknown as Record<string, unknown>)["x-cableFlag"] as { faceAId: string; faceBId: string; axis: string } | undefined;
     if (cf) {
@@ -1035,6 +1070,7 @@ export class RenderEngine {
     // dividers
     if (n.layout.mode === "flow" && n.layout.dividers && r.children.length > 1) {
       const dv = n.layout.dividers;
+      const dvDash = dv.dash ?? (dv.role === "cut" ? CUT_DASH : undefined);
       const t = Math.max(1, Math.round(dv.widthMm * k));
       const inset = dv.insetMm ?? 0;
       const pad = sides(n.padding);
@@ -1048,13 +1084,13 @@ export class RenderEngine {
           const x0 = Math.round(mid * k - t / 2);
           const y0 = Math.round((pad[0] + bw + inset) * k);
           const y1 = Math.round((r.ch - pad[2] - bw - inset) * k);
-          this.dashedRect(x0, y0, x0 + t, y1, dv.dash, k, true, p);
+          this.dashedRect(x0, y0, x0 + t, y1, dvDash, k, true, p);
         } else {
           const mid = (a.y + a.h + c.y) / 2;
           const y0 = Math.round(mid * k - t / 2);
           const x0 = Math.round((pad[3] + bw + inset) * k);
           const x1 = Math.round((r.cw - pad[1] - bw - inset) * k);
-          this.dashedRect(x0, y0, x1, y0 + t, dv.dash, k, false, p);
+          this.dashedRect(x0, y0, x1, y0 + t, dvDash, k, false, p);
         }
       }
       p.delete();
@@ -1336,18 +1372,19 @@ export class RenderEngine {
     const { canvas, k } = dc;
     const t = Math.max(1, Math.round(n.widthMm * k));
     this.currentCanvas = canvas;
+    const dash = n.dash ?? (n.role === "cut" ? CUT_DASH : undefined);
     if (n.direction === "horizontal") {
       const y0 = Math.round(box.h / 2 - t / 2);
       const p = this.fillPaint(true, false);
-      this.dashedRect(0, y0, box.w, y0 + t, n.dash, k, false, p);
+      this.dashedRect(0, y0, box.w, y0 + t, dash, k, false, p);
       p.delete();
     } else if (n.direction === "vertical") {
       const x0 = Math.round(box.w / 2 - t / 2);
       const p = this.fillPaint(true, false);
-      this.dashedRect(x0, 0, x0 + t, box.h, n.dash, k, true, p);
+      this.dashedRect(x0, 0, x0 + t, box.h, dash, k, true, p);
       p.delete();
     } else {
-      const p = this.strokePaint(t, n.dash, k, true, n.cap ?? "butt");
+      const p = this.strokePaint(t, dash, k, true, n.cap ?? "butt");
       if (n.direction === "diagonal-down") canvas.drawLine(0, 0, box.w, box.h, p);
       else canvas.drawLine(0, box.h, box.w, 0, p);
       p.delete();

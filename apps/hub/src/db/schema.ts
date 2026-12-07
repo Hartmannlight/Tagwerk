@@ -348,13 +348,38 @@ export const jobs = sqliteTable(
     startedAt: ts("started_at"),
     finishedAt: ts("finished_at"),
     labelsDone: integer("labels_done").notNull().default(0),
+    /** label set (D-169): jobs created together by POST /print/batch, printed in batchIndex order per printer */
+    batchId: text("batch_id"),
+    batchIndex: integer("batch_index"),
   },
   (t) => [
     index("jobs_state").on(t.state),
+    index("jobs_batch").on(t.batchId, t.batchIndex),
     index("jobs_printer_queue").on(t.printerId, t.state, t.priority, t.createdAt),
     index("jobs_created").on(t.createdAt),
     uniqueIndex("jobs_idempotency").on(t.idempotencyScope, t.idempotencyKey),
   ],
+);
+
+/** Label sets (D-169): several jobs (different templates, sizes, printers) that belong together, e.g. one server. */
+export const batches = sqliteTable(
+  "batches",
+  {
+    id: text("id").primaryKey(),
+    createdAt: ts("created_at").notNull(),
+    title: text("title").notNull(),
+    source: text("source", { enum: ["studio", "api", "mcp", "reprint"] }).notNull(),
+    userId: text("user_id"),
+    apiKeyId: text("api_key_id"),
+    jobCount: integer("job_count").notNull(),
+    /** set once every job of the set reached a final state (→ event batch.completed) */
+    finishedAt: ts("finished_at"),
+    reprintOf: text("reprint_of"),
+    idempotencyScope: text("idempotency_scope"),
+    idempotencyKey: text("idempotency_key"),
+    requestFingerprint: text("request_fingerprint"),
+  },
+  (t) => [index("batches_created").on(t.createdAt), uniqueIndex("batches_idempotency").on(t.idempotencyScope, t.idempotencyKey)],
 );
 
 export const jobAttempts = sqliteTable(

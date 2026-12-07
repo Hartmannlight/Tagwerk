@@ -51,6 +51,8 @@ export class FakeNode {
   printerId: string | null = null;
   received: Envelope[] = [];
   printed: { jobId: string; labels: number; pageBytes: number[] }[] = [];
+  /** raw job payloads (identity encoding, spec 7.3 `job.raw`) */
+  raw: { jobId: string; t: string; text: string }[] = [];
   /** reports to send in the next hello */
   inflight: InflightReport[] = [];
   running: RunningJob | null = null;
@@ -94,7 +96,8 @@ export class FakeNode {
       if (isBinary) {
         const { header, payload } = decodeBinaryFrame(new Uint8Array(data as Buffer));
         if (pendingOffer && header.jobId === pendingOffer.offer.jobId) {
-          pendingOffer.pages.set(header.hash!, inflateRawSync(payload));
+          if (header.encoding === "identity") this.raw.push({ jobId: header.jobId, t: header.t, text: Buffer.from(payload).toString("utf8") });
+          pendingOffer.pages.set(header.hash!, header.encoding === "identity" ? payload : inflateRawSync(payload));
           if (pendingOffer.pages.size === pendingOffer.offer.pages.length) {
             const job = pendingOffer;
             pendingOffer = null;

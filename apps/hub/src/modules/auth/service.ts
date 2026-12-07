@@ -256,6 +256,40 @@ export class AuthService {
     };
   }
 
+  listApiKeys() {
+    return this.db
+      .select()
+      .from(schema.apiKeys)
+      .orderBy(schema.apiKeys.createdAt)
+      .all()
+      .map((k) => apiKeyDto(k));
+  }
+
+  apiKey(id: string) {
+    const k = this.db.select().from(schema.apiKeys).where(eq(schema.apiKeys.id, id)).get();
+    if (!k) throw new AppError(404, "not_found", "API-Key nicht gefunden");
+    return k;
+  }
+
+  updateApiKey(
+    id: string,
+    patch: { name?: string; scopes?: Perm[]; printerIds?: string[] | null; targetIds?: string[] | null; confirmPrints?: boolean; expiresAt?: string | null },
+  ) {
+    const k = this.apiKey(id);
+    if (k.revokedAt) throw new AppError(409, "revoked", "API-Key ist widerrufen");
+    const set: Record<string, unknown> = {};
+    for (const [key, v] of Object.entries(patch)) if (v !== undefined) set[key] = v;
+    if (Object.keys(set).length) this.db.update(schema.apiKeys).set(set).where(eq(schema.apiKeys.id, id)).run();
+    return apiKeyDto(this.apiKey(id));
+  }
+
+  /** Revocation keeps the row (statistics and job history refer to it). */
+  revokeApiKey(id: string) {
+    const k = this.apiKey(id);
+    if (!k.revokedAt) this.db.update(schema.apiKeys).set({ revokedAt: nowIso() }).where(eq(schema.apiKeys.id, id)).run();
+    return apiKeyDto(this.apiKey(id));
+  }
+
   createApiKey(input: {
     name: string;
     scopes: Perm[];
@@ -280,7 +314,7 @@ export class AuthService {
       expiresAt: input.expiresAt ?? null,
     };
     this.db.insert(schema.apiKeys).values(row).run();
-    return { token, key: { ...row, tokenHash: undefined } };
+    return { token, key: apiKeyDto({ ...row, lastUsedAt: null, revokedAt: null }) };
   }
 
   async changePassword(userId: string, current: string, next: string) {
@@ -319,4 +353,21 @@ export function requirePerm(p: Principal | undefined, perm: Perm): Principal {
   if (!p) throw unauthorized();
   if (!p.perms.has(perm)) throw forbidden(`Recht "${perm}" fehlt`);
   return p;
+}
+
+export function apiKeyDto(k: typeof schema.apiKeys.$inferSelect) {
+  return {
+    id: k.id,
+    name: k.name,
+    tokenPrefix: k.tokenPrefix,
+    scopes: k.scopes,
+    printerIds: k.printerIds ?? null,
+    targetIds: k.targetIds ?? null,
+    confirmPrints: k.confirmPrints,
+    createdBy: k.createdBy,
+    createdAt: k.createdAt,
+    lastUsedAt: k.lastUsedAt,
+    expiresAt: k.expiresAt,
+    revokedAt: k.revokedAt,
+  };
 }

@@ -6,6 +6,11 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import {
   Barcode,
   Circle,
+  Columns2,
+  Columns3,
+  Grid2x2,
+  Rows2,
+  Rows3,
   Frame,
   Image as ImageIcon,
   Minus,
@@ -18,6 +23,7 @@ import {
   Undo2,
   ZoomIn,
   ZoomOut,
+  QrCode,
 } from "lucide-react";
 import {
   diffContract,
@@ -37,9 +43,9 @@ import { Button, Modal, Toggle } from "../components/ui.tsx";
 import { useToasts } from "../lib/toast.ts";
 import { previewClient, type PreviewResult } from "../preview/client.ts";
 import { Canvas, CSS_PX_PER_MM, sidesOf } from "./Canvas.tsx";
-import { Inspector } from "./Inspector.tsx";
+import { fillCell, Inspector, type CellKind } from "./Inspector.tsx";
 import { AssetsPanel, CableFlagWizard, ComponentsPanel, FieldsPanel, LayersPanel, useComponents } from "./Panels.tsx";
-import { createNode, emptyDocument, find, freshId, placeFor, removeNode, reId, walk } from "./doc.ts";
+import { createNode, emptyDocument, find, freshId, gridNode, isEmptyFrame, placeFor, removeNode, reId, splitNode, walk } from "./doc.ts";
 import { ensureFontsUploaded, listLocalFonts, loadLocalFace, localFontsSupported, uploadFile, type LocalFace } from "./fonts.ts";
 import { useDesigner, type Tool } from "./store.ts";
 import { importSvg } from "./svg.ts";
@@ -59,13 +65,25 @@ interface TemplateDetail {
 type DataMode = "sample" | "empty" | "custom";
 let clipboard: LabelNode[] = [];
 
-/** Document as rendered in the editor: editor-hidden nodes removed. */
-function withoutHidden(doc: LabelDocument, hidden: Set<string>): LabelDocument {
+/**
+ * Document as rendered in the editor: editor-hidden nodes are drawn as empty placeholders that keep their id,
+ * placement and last measured size – hiding something in the layer tree must not reflow the label.
+ */
+function withoutHidden(doc: LabelDocument, hidden: Set<string>, sizes: Map<string, { w: number; h: number }>): LabelDocument {
   if (!hidden.size) return doc;
   const d = structuredClone(doc);
   for (const p of d.pages)
     walk(p.root, (n) => {
-      if (n.type === "frame") n.children = n.children.filter((c) => !hidden.has(c.id));
+      if (n.type !== "frame") return;
+      n.children = n.children.map((c): LabelNode => {
+        if (!hidden.has(c.id)) return c;
+        const s = sizes.get(c.id);
+        const placeholder: FrameNode = { id: c.id, type: "frame", layout: { mode: "flow", direction: "column" }, children: [] };
+        if (c.box) placeholder.box = c.box;
+        else placeholder.flex = { ...(c.flex ?? {}), ...(s ? { minWidth: s.w, minHeight: s.h, maxWidth: s.w, maxHeight: s.h } : {}) };
+        if (c.rotation) placeholder.rotation = c.rotation;
+        return placeholder;
+      });
     });
   return d;
 }
@@ -144,6 +162,7 @@ export function DesignerPage({ templateId }: { templateId: string | null }) {
   const [dataMode, setDataMode] = useState<DataMode>("sample");
   const [customData, setCustomData] = useState("{}");
   const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const sizesRef = useRef(new Map<string, { w: number; h: number }>());
   const [leftTab, setLeftTab] = useState<"layers" | "fields" | "components" | "assets">("layers");
   const [preview, setPreview] = useState<PreviewResult | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -197,7 +216,7 @@ export function DesignerPage({ templateId }: { templateId: string | null }) {
     staleTime: Infinity,
   });
 
-  const renderDoc = useMemo(() => (doc ? withoutHidden(doc, hidden) : null), [doc, hidden]);
+  const renderDoc = useMemo(() => (doc ? withoutHidden(doc, hidden, sizesRef.current) : null), [doc, hidden]);
   const dpr = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 3) : 1;
   useEffect(() => {
     if (!renderDoc || !size || !fontsQ.data) return;
@@ -231,6 +250,9 @@ export function DesignerPage({ templateId }: { templateId: string | null }) {
   }, [renderDoc, size, fontsQ.data, data, mono, zoom, dpr, i18n.language, me, compDocs.data, profiles.data, mediumId]);
 
   const layout = useMemo(() => new Map<string, LayoutEntry>((preview?.layout ?? []).map((e) => [e.nodeId, e])), [preview]);
+  useEffect(() => {
+    for (const e of layout.values()) if (!hidden.has(e.nodeId)) sizesRef.current.set(e.nodeId, { w: e.widthMm, h: e.heightMm });
+  }, [layout, hidden]);
   const interactive = !!size && size.rotation === 0 && Math.abs(size.scale - 1) < 1e-6 && !mono;
 
   // ------------------------------------------------------------------ local fonts
@@ -256,6 +278,20 @@ export function DesignerPage({ templateId }: { templateId: string | null }) {
       f.children.push(n);
     });
     s.select([n.id]);
+  }, [st]);
+
+  /** Split the selection (or the page) into cells (user feedback: "das Label in Raster aufteilen"). */
+  const split = useCallback((kind: "row" | "column" | "grid", count: number) => {
+    const s = st();
+    const target = s.selection[0] ?? s.doc.pages[s.pageIdx]!.root.id;
+    let holder: string | null = null;
+    s.apply((d) => {
+      holder = kind === "grid" ? gridNode(d, target, count, count) : splitNode(d, target, kind, count);
+    });
+    // select the first empty cell so the next insert lands there
+    const h = holder ? find(st().doc, holder)?.node : null;
+    const first = h?.type === "frame" ? findEmpty(h) : null;
+    if (first) s.select([first]);
   }, [st]);
 
   const deleteSelection = useCallback(() => {
@@ -377,7 +413,7 @@ export function DesignerPage({ templateId }: { templateId: string | null }) {
   }, [st]);
 
   // ------------------------------------------------------------------ save / conflict / contract
-  const [saveDialog, setSaveDialog] = useState<null | { contract: ReturnType<typeof diffContract> | null }>(null);
+  const [saveDialog, setSaveDialog] = useState<null | { contract: ReturnType<typeof diffContract> | null; clients?: { id: string; name: string; lastUsedAt: string }[] }>(null);
   const [conflict, setConflict] = useState(false);
   const [saving, setSaving] = useState(false);
   const [changeNote, setChangeNote] = useState("");
@@ -423,8 +459,13 @@ export function DesignerPage({ templateId }: { templateId: string | null }) {
   function requestSave() {
     const before = tpl.data?.document;
     const contract = before ? diffContract(before.fields, st().doc.fields) : null;
-    if (contract?.changed) setSaveDialog({ contract });
-    else void doSave();
+    if (contract?.changed) {
+      setSaveDialog({ contract });
+      if (templateId)
+        get<{ items: { id: string; name: string; lastUsedAt: string }[] }>(`/templates/${templateId}/clients`)
+          .then((r) => setSaveDialog((d) => (d ? { ...d, clients: r.items } : d)))
+          .catch(() => undefined);
+    } else void doSave();
   }
 
   async function saveAsCopy() {
@@ -514,14 +555,21 @@ export function DesignerPage({ templateId }: { templateId: string | null }) {
       if (mod && k === "0") return void (e.preventDefault(), setZoom(fitZoom()));
       if (mod && k === "1") return void (e.preventDefault(), setZoom(1));
       if (e.key === "Delete" || e.key === "Backspace") return void (e.preventDefault(), deleteSelection());
-      if (e.key === "Escape") return void (s.select([]), s.setTool("select"));
+      if (e.key === "Escape") return void (s.tool !== "select" ? s.setTool("select") : s.select([]));
       if (e.key.startsWith("Arrow")) {
         e.preventDefault();
         const step = e.shiftKey ? 1 : 0.1;
         return nudge(e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0, e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0);
       }
       if (mod) return;
-      const tools: Record<string, Tool> = { v: "select", t: "text", b: "barcode", i: "image", r: "rect", e: "ellipse", l: "line", f: "frame" };
+      // h/v: split the selection (or the page) by a horizontal / vertical line; with Shift into three
+      if (k === "h" || k === "v") return void (e.preventDefault(), split(k === "h" ? "column" : "row", e.shiftKey ? 3 : 2));
+      if (k === "g") return void (e.preventDefault(), split("grid", 2));
+      // a tool key on a selected empty cell fills it right away (old LabelArchitect habit, feedback 2026-12-06)
+      const cellKinds: Record<string, CellKind> = { t: "text", q: "qr", b: "barcode", i: "image", l: "line" };
+      const sel = s.selection.length === 1 ? find(s.doc, s.selection[0]!)?.node : undefined;
+      if (cellKinds[k] && isEmptyFrame(sel)) return void (e.preventDefault(), fillCell(sel.id, cellKinds[k]!, t));
+      const tools: Record<string, Tool> = { t: "text", q: "qr", b: "barcode", i: "image", r: "rect", e: "ellipse", l: "line", f: "frame" };
       if (tools[k]) s.setTool(tools[k]!);
     };
     window.addEventListener("keydown", onKey);
@@ -568,8 +616,9 @@ export function DesignerPage({ templateId }: { templateId: string | null }) {
         <Button variant="ghost" aria-label={t("des.undo")} title={`${t("des.undo")} (Strg+Z)`} onClick={() => st().undo()}><Undo2 size={14} /></Button>
         <Button variant="ghost" aria-label={t("des.redo")} title={`${t("des.redo")} (Strg+Y)`} onClick={() => st().redo()}><Redo2 size={14} /></Button>
         <div className="mx-1 h-5 w-px bg-zinc-200 dark:bg-zinc-700" />
-        {toolBtn("select", <MousePointer2 size={14} />, "V")}
+        {toolBtn("select", <MousePointer2 size={14} />, "Esc")}
         {toolBtn("text", <Type size={14} />, "T")}
+        {toolBtn("qr", <QrCode size={14} />, "Q")}
         {toolBtn("barcode", <Barcode size={14} />, "B")}
         {toolBtn("rect", <Square size={14} />, "R")}
         {toolBtn("ellipse", <Circle size={14} />, "E")}
@@ -588,6 +637,13 @@ export function DesignerPage({ templateId }: { templateId: string | null }) {
           <option value="cable">{t("des.cableWizard")}</option>
           <option value="page">{t("des.addPage")}</option>
         </select>
+        <div className="mx-1 h-5 w-px bg-zinc-200 dark:bg-zinc-700" />
+        <span className="hidden text-xs text-zinc-500 xl:inline">{t("des.split")}</span>
+        <Button variant="ghost" className="px-1.5" title={t("des.splitCols", { n: 2 }) + " (V)"} aria-label={t("des.splitCols", { n: 2 })} onClick={() => split("row", 2)}><Columns2 size={14} /></Button>
+        <Button variant="ghost" className="px-1.5" title={t("des.splitCols", { n: 3 }) + " (⇧V)"} aria-label={t("des.splitCols", { n: 3 })} onClick={() => split("row", 3)}><Columns3 size={14} /></Button>
+        <Button variant="ghost" className="px-1.5" title={t("des.splitRows", { n: 2 }) + " (H)"} aria-label={t("des.splitRows", { n: 2 })} onClick={() => split("column", 2)}><Rows2 size={14} /></Button>
+        <Button variant="ghost" className="px-1.5" title={t("des.splitRows", { n: 3 }) + " (⇧H)"} aria-label={t("des.splitRows", { n: 3 })} onClick={() => split("column", 3)}><Rows3 size={14} /></Button>
+        <Button variant="ghost" className="px-1.5" title={t("des.splitGrid") + " (G)"} aria-label={t("des.splitGrid")} onClick={() => split("grid", 2)}><Grid2x2 size={14} /></Button>
         <div className="mx-1 h-5 w-px bg-zinc-200 dark:bg-zinc-700" />
         <Button variant="ghost" aria-label={t("des.zoomOut")} onClick={() => setZoom((z) => Math.max(0.5, z / 1.25))}><ZoomOut size={14} /></Button>
         <button type="button" className="w-12 text-xs tabular-nums" title="Strg+0" onClick={() => setZoom(fitZoom())}>{Math.round(zoom * 100)} %</button>
@@ -696,6 +752,16 @@ export function DesignerPage({ templateId }: { templateId: string | null }) {
               {saveDialog.contract.typeChanged.map((k) => <li key={`c${k}`}>{t("des.contractChanged", { key: k })}</li>)}
               {saveDialog.contract.newlyRequired.filter((k) => !saveDialog.contract!.added.includes(k)).map((k) => <li key={`q${k}`}>{t("des.contractRequired", { key: k })}</li>)}
             </ul>
+            {!!saveDialog.clients?.length && (
+              <div className="rounded-md bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                <p className="font-medium">{t("des.contractClients")}</p>
+                <ul className="mt-1 list-disc pl-5">
+                  {saveDialog.clients.map((c) => (
+                    <li key={c.id}>{t("des.contractClient", { name: c.name, at: new Date(c.lastUsedAt).toLocaleDateString(i18n.language) })}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <textarea className="w-full rounded border border-zinc-300 p-2 text-sm dark:border-zinc-700 dark:bg-zinc-900" rows={2} placeholder={t("des.changeNote")} aria-label={t("des.changeNote")} value={changeNote} onChange={(e) => setChangeNote(e.target.value)} />
             <div className="flex justify-end gap-2">
               <Button onClick={() => setSaveDialog(null)}>{t("common.cancel")}</Button>
@@ -784,4 +850,14 @@ function LocalFontDialog({ onClose, onPick }: { onClose(): void; onPick(f: Local
       )}
     </Modal>
   );
+}
+
+/** first empty frame in a subtree (depth first) */
+function findEmpty(f: FrameNode): string | null {
+  if (f.children.length === 0) return f.id;
+  for (const c of f.children) if (c.type === "frame") {
+    const r = findEmpty(c);
+    if (r) return r;
+  }
+  return null;
 }

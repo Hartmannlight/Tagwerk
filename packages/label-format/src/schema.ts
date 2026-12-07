@@ -123,7 +123,7 @@ export const FrameNodeSchema = obj({
       justify: z.enum(["start", "center", "end", "space-between", "space-around", "space-evenly"]).optional(),
       align: z.enum(["start", "center", "end", "stretch"]).optional(),
       wrap: z.boolean().optional(),
-      dividers: obj({ widthMm: MmSchema.positive(), dash: DashSchema.optional(), insetMm: MmSchema.optional() }).optional(),
+      dividers: obj({ widthMm: MmSchema.positive(), dash: DashSchema.optional(), insetMm: MmSchema.optional(), role: z.literal("cut").optional() }).optional(),
     }),
     obj({ mode: z.literal("absolute") }),
   ]),
@@ -139,6 +139,7 @@ export const FrameNodeSchema = obj({
   get children() {
     return z.array(NodeSchema);
   },
+  repeat: obj({ field: z.string().min(1), max: z.number().int().min(1).max(200).optional() }).optional(),
 });
 
 const SpanSchema = obj({
@@ -211,6 +212,7 @@ export const LineNodeSchema = obj({
   widthMm: MmSchema.positive(),
   dash: DashSchema.optional(),
   cap: z.enum(["butt", "round"]).optional(),
+  role: z.literal("cut").optional(),
 });
 
 export const PathNodeSchema = obj({
@@ -260,10 +262,10 @@ export const CableFlagNodeSchema = obj({
   wrapGuides: z.boolean().optional(),
 });
 
-export const FieldDefSchema = obj({
+const fieldDefShape = {
   key: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/, "Feldschlüssel muss /^[a-z][a-z0-9_]{0,63}$/ entsprechen"),
   label: z.string().min(1).max(200),
-  type: z.enum(["text", "multiline", "number", "integer", "boolean", "date", "datetime", "enum", "url", "image", "rows"]),
+  type: z.enum(["text", "multiline", "number", "integer", "boolean", "date", "datetime", "enum", "url", "image", "rows", "list"]),
   required: z.boolean(),
   default: z.unknown().optional(),
   placeholder: z.string().optional(),
@@ -278,7 +280,9 @@ export const FieldDefSchema = obj({
   group: z.string().optional(),
   order: z.number().optional(),
   sourceHint: z.string().optional(),
-});
+};
+const ItemFieldSchema = obj(fieldDefShape);
+export const FieldDefSchema = obj({ ...fieldDefShape, itemFields: z.array(ItemFieldSchema).max(50).optional() });
 
 export const SizeSpecSchema = z.discriminatedUnion("mode", [
   obj({ mode: z.literal("fixed"), widthMm: MmSchema.positive(), heightMm: MmSchema.positive() }),

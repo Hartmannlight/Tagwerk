@@ -14,6 +14,7 @@ import { CounterService } from "./modules/counters/service.ts";
 import { EventBus } from "./modules/events/bus.ts";
 import { Dispatcher } from "./modules/jobs/dispatcher.ts";
 import { JobService } from "./modules/jobs/service.ts";
+import { BatchService } from "./modules/jobs/batches.ts";
 import { MediaService } from "./modules/media/service.ts";
 import { NodeGateway } from "./modules/nodes/gateway.ts";
 import { NodeService } from "./modules/nodes/service.ts";
@@ -28,6 +29,10 @@ import { DraftService } from "./modules/templates/drafts.ts";
 import { TemplateTransfer } from "./modules/templates/transfer.ts";
 import { IppServer } from "./modules/ipp/server.ts";
 import { IppAnnouncer } from "./modules/ipp/mdns.ts";
+import { holdHubLock } from "./modules/backup/service.ts";
+import { SecretBox } from "./lib/secrets.ts";
+import { TargetService } from "./modules/targets/service.ts";
+import { WebhookService } from "./modules/webhooks/service.ts";
 
 export interface Hub {
   config: Config;
@@ -47,11 +52,15 @@ export interface Hub {
   drafts: DraftService;
   transfer: TemplateTransfer;
   media: MediaService;
+  targets: TargetService;
+  webhooks: WebhookService;
+  secrets: SecretBox;
   counters: CounterService;
   printers: PrinterService;
   nodes: NodeService;
   pool: RenderPool;
   jobs: JobService;
+  batches: BatchService;
   gateway: NodeGateway;
   dispatcher: Dispatcher;
   localNodeToken: string;
@@ -91,6 +100,7 @@ export async function createHub(config: Config, opts: { log?: Logger } = {}): Pr
     });
   mkdirSync(config.dataDir, { recursive: true });
   mkdirSync(join(config.dataDir, "secrets"), { recursive: true, mode: 0o700 });
+  const releaseLock = holdHubLock(config.dataDir);
   const { db, sqlite } = await openDatabase(join(config.dataDir, "tagwerk.db"), log);
   const blobs = new BlobStore(join(config.dataDir, "blobs"));
   const bus = new EventBus(db);
@@ -106,6 +116,10 @@ export async function createHub(config: Config, opts: { log?: Logger } = {}): Pr
   const counters = new CounterService(db);
   const printers = new PrinterService(db, bus, media);
   const nodes = new NodeService(db);
+  const secrets = SecretBox.fromDataDir(config.dataDir);
+  const targets = new TargetService(db, printers, media);
+  const webhooks = new WebhookService({ db, bus, secrets, settings, log });
+  webhooks.start();
   const tls = loadTls(config.tlsCert, config.tlsKey);
   const localNodeToken = `twn_${randomBase62(32)}`;
   nodes.ensureLocalNode(localNodeToken);
@@ -121,8 +135,10 @@ export async function createHub(config: Config, opts: { log?: Logger } = {}): Pr
     settings,
     assets,
     pool,
+    targets,
     config,
   });
+  const batches = new BatchService({ db, bus, jobs });
   const gateway = new NodeGateway({ nodes, printers, jobs, bus, log: log.child({ mod: "nodes" }) });
   const dispatcher = new Dispatcher({ jobs, printers, gateway });
   jobs.recover();
@@ -148,11 +164,15 @@ export async function createHub(config: Config, opts: { log?: Logger } = {}): Pr
     drafts: new DraftService(db),
     transfer: new TemplateTransfer(templates, assets, blobs),
     media,
+    targets,
+    webhooks,
+    secrets,
     counters,
     printers,
     nodes,
     pool,
     jobs,
+    batches,
     gateway,
     dispatcher,
     localNodeToken,
@@ -200,6 +220,7 @@ export async function createHub(config: Config, opts: { log?: Logger } = {}): Pr
     },
     async close() {
       for (const t of timers) clearInterval(t);
+      webhooks.stop();
       hub.mdns?.close();
       await hub.ipp?.close();
       dispatcher.stop();
@@ -208,6 +229,7 @@ export async function createHub(config: Config, opts: { log?: Logger } = {}): Pr
       await sidecar?.stop();
       await pool.close();
       sqlite.close();
+      releaseLock();
     },
   };
   return hub;

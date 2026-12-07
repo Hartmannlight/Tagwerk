@@ -169,7 +169,7 @@ export const QUICK_FORMATS: QuickFormat[] = [
       ...doc(
         "Kabelfähnchen",
         [
-          textField("text", "Text", "text", false, "NAS"),
+          textField("text", "Text", "multiline", false, "NAS"),
           textField("qr", "QR-Inhalt", "text", false, ""),
           textField("diameter", "Kabeldurchmesser (mm)", "number", false, 6, { default: 6, min: 1, max: 30 }),
         ],

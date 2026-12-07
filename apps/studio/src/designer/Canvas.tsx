@@ -1,5 +1,6 @@
 // Designer work area (spec 10.4 "Mitte"): the real rendering from the preview worker plus an SVG overlay for selection,
 // handles, guides, frame outlines and diagnostics. Geometry comes from the engine's LayoutResult.
+import { useTranslation } from "react-i18next";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import type { FrameNode, LabelNode, Sides } from "@tagwerk/label-format";
 import type { LayoutEntry } from "@tagwerk/render";
@@ -30,10 +31,30 @@ type Drag =
   | { kind: "move"; ids: string[]; start: { x: number; y: number }; orig: Map<string, Geom> }
   | { kind: "resize"; id: string; handle: Handle; start: { x: number; y: number }; orig: Geom }
   | { kind: "reorder"; id: string; start: { x: number; y: number }; target: { parent: string; index: number; marker: [number, number, number, number] } | null }
-  | { kind: "lasso"; start: { x: number; y: number }; cur: { x: number; y: number } };
+  | { kind: "lasso"; start: { x: number; y: number }; cur: { x: number; y: number } }
+  | { kind: "divider"; div: Divider; start: { x: number; y: number }; ratio: number };
+
+/** Draggable line between two neighbouring cells of a flow frame that share the space by `grow` (basis 0). */
+interface Divider {
+  frame: string;
+  a: string;
+  b: string;
+  row: boolean;
+  /** position on the main axis and the cross-axis span, page mm */
+  at: number;
+  from: number;
+  to: number;
+  /** combined size of both neighbours on the main axis (mm) and their combined grow */
+  span: number;
+  startA: number;
+  grow: number;
+}
+
+const sharesByGrow = (n: LabelNode | undefined) => !!n?.flex && (n.flex.grow ?? 0) > 0 && (n.flex.basis === 0 || n.flex.basis === "0%");
 
 const TOOL_NODE: Partial<Record<Tool, () => Parameters<typeof createNode>[1]>> = {
   text: () => "text",
+  qr: () => "barcode",
   barcode: () => "barcode",
   image: () => "image",
   rect: () => "shape",
@@ -43,6 +64,8 @@ const TOOL_NODE: Partial<Record<Tool, () => Parameters<typeof createNode>[1]>> =
 };
 
 export function Canvas({ preview, zoom, grid, snap, interactive }: Props) {
+  const { t } = useTranslation();
+  const emptyLabel = t("des.emptyCell");
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const doc = useDesigner((s) => s.doc);
@@ -57,7 +80,8 @@ export function Canvas({ preview, zoom, grid, snap, interactive }: Props) {
   const pageMm = preview?.pagesMm[pageIdx] ?? preview?.pagesMm[0];
   const pageId = doc.pages[pageIdx]?.id;
   const entries = useMemo(
-    () => (preview?.layout ?? []).filter((e) => e.pageId === pageId && e.visible),
+    // copies of a repeat frame's children ("2~cell", D-171) are drawn but not edited: only the first element is
+    () => (preview?.layout ?? []).filter((e) => e.pageId === pageId && e.visible && !e.nodeId.includes("~")),
     [preview, pageId],
   );
   const byId = useMemo(() => new Map(entries.map((e) => [e.nodeId, e])), [entries]);
@@ -66,6 +90,39 @@ export function Canvas({ preview, zoom, grid, snap, interactive }: Props) {
     for (const d of preview?.diagnostics ?? []) if (d.nodeId && (d.severity === "error" || !m.has(d.nodeId))) m.set(d.nodeId, d.severity);
     return m;
   }, [preview]);
+
+  const dividers = useMemo(() => {
+    const out: Divider[] = [];
+    for (const en of entries) {
+      const f = find(doc, en.nodeId)?.node;
+      if (f?.type !== "frame" || f.layout.mode !== "flow" || f.locked || (f.rotation ?? 0) !== 0) continue;
+      const row = f.layout.direction === "row";
+      const kids = f.children.filter((c) => byId.has(c.id));
+      for (let i = 0; i + 1 < kids.length; i++) {
+        const a = kids[i]!, b = kids[i + 1]!;
+        if (!sharesByGrow(a) || !sharesByGrow(b)) continue;
+        const ea = byId.get(a.id)!, eb = byId.get(b.id)!;
+        const endA = row ? ea.xMm + ea.widthMm : ea.yMm + ea.heightMm;
+        const startB = row ? eb.xMm : eb.yMm;
+        const from = Math.min(row ? ea.yMm : ea.xMm, row ? eb.yMm : eb.xMm);
+        const to = Math.max(row ? ea.yMm + ea.heightMm : ea.xMm + ea.widthMm, row ? eb.yMm + eb.heightMm : eb.xMm + eb.widthMm);
+        const sizeA = row ? ea.widthMm : ea.heightMm;
+        const sizeB = row ? eb.widthMm : eb.heightMm;
+        out.push({ frame: f.id, a: a.id, b: b.id, row, at: (endA + startB) / 2, from, to, span: sizeA + sizeB, startA: row ? ea.xMm : ea.yMm, grow: (a.flex!.grow ?? 0) + (b.flex!.grow ?? 0) });
+      }
+    }
+    return out;
+  }, [entries, byId, doc]);
+
+  useEffect(() => {
+    if (!drag) return;
+    const prev = document.body.style.userSelect;
+    document.body.style.userSelect = "none";
+    window.getSelection()?.removeAllRanges();
+    return () => {
+      document.body.style.userSelect = prev;
+    };
+  }, [!!drag]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // draw the rendering
   useEffect(() => {
@@ -86,13 +143,22 @@ export function Canvas({ preview, zoom, grid, snap, interactive }: Props) {
     return { x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale };
   };
 
-  /** deepest entry under the point (later entries are drawn on top) */
+  /**
+   * Entry under the point: content (text, code, image …) beats frames, so a click on a text inside a cell selects the
+   * text and only a click on free space selects the cell (feedback 2026-12-06); among equals the smallest/topmost wins.
+   */
   const hit = (p: { x: number; y: number }, filter?: (e: LayoutEntry) => boolean): LayoutEntry | null => {
     let best: LayoutEntry | null = null;
+    let bestIsFrame = true;
     for (const e of entries) {
       if (filter && !filter(e)) continue;
       if (p.x >= e.xMm && p.x <= e.xMm + e.widthMm && p.y >= e.yMm && p.y <= e.yMm + e.heightMm) {
-        if (!best || e.widthMm * e.heightMm <= best.widthMm * best.heightMm) best = e;
+        const isFrame = find(doc, e.nodeId)?.node.type === "frame";
+        const better = !best || (bestIsFrame && !isFrame) || (bestIsFrame === isFrame && e.widthMm * e.heightMm <= best.widthMm * best.heightMm);
+        if (better) {
+          best = e;
+          bestIsFrame = isFrame;
+        }
       }
     }
     return best;
@@ -146,6 +212,8 @@ export function Canvas({ preview, zoom, grid, snap, interactive }: Props) {
 
   function onPointerDown(e: RPointerEvent<SVGSVGElement>) {
     if (!interactive || e.button !== 0) return;
+    e.preventDefault(); // no text selection in the panels while dragging (feedback 2026-12-06)
+    (document.activeElement as HTMLElement | null)?.blur?.(); // … but still leave inspector inputs, so tool keys work
     const p = toMm(e);
     const state = useDesigner.getState();
     // insert tool: new node in the frame under the pointer
@@ -157,7 +225,7 @@ export function Canvas({ preview, zoom, grid, snap, interactive }: Props) {
       apply((d) => {
         const f = find(d, frameId)!.node as FrameNode;
         const type = make();
-        const n = createNode(d, type, type === "shape" ? { shape: tool === "ellipse" ? "ellipse" : "rect" } as Partial<LabelNode> : {});
+        const n = createNode(d, type, (type === "shape" ? { shape: tool === "ellipse" ? "ellipse" : "rect" } : tool === "barcode" ? { symbology: "code128", value: "12345", flex: {} } : {}) as Partial<LabelNode>);
         const cb = contentBox(f);
         if (f.layout.mode === "absolute" && cb) {
           const w = type === "line" ? 20 : type === "text" ? 20 : 12;
@@ -201,8 +269,18 @@ export function Canvas({ preview, zoom, grid, snap, interactive }: Props) {
     }
   }
 
+  function startDivider(e: RPointerEvent, dv: Divider) {
+    e.stopPropagation();
+    e.preventDefault();
+    if (e.button !== 0) return;
+    svgRef.current!.setPointerCapture(e.pointerId);
+    begin();
+    setDrag({ kind: "divider", div: dv, start: toMm(e), ratio: (dv.at - dv.startA) / dv.span });
+  }
+
   function startResize(e: RPointerEvent, id: string, handle: Handle) {
     e.stopPropagation();
+    e.preventDefault();
     const l = find(useDesigner.getState().doc, id);
     const cb = l?.parent ? contentBox(l.parent) : null;
     if (!l?.node.box || !cb) return;
@@ -219,6 +297,22 @@ export function Canvas({ preview, zoom, grid, snap, interactive }: Props) {
     const d0 = useDesigner.getState().doc;
     if (drag.kind === "lasso") {
       setDrag({ ...drag, cur: p });
+      return;
+    }
+    if (drag.kind === "divider") {
+      const dv = drag.div;
+      const pos = dv.row ? p.x : p.y;
+      // cells keep at least 5 % of the pair; snapping to 5 % steps unless Alt is held
+      let r = Math.min(0.95, Math.max(0.05, (pos - dv.startA) / dv.span));
+      if (snap && !e.altKey) r = Math.round(r * 20) / 20;
+      if (r === drag.ratio) return;
+      setDrag({ ...drag, ratio: r });
+      apply((d) => {
+        const a = find(d, dv.a)?.node, b = find(d, dv.b)?.node;
+        if (!a?.flex || !b?.flex) return;
+        a.flex.grow = Math.round(dv.grow * r * 1000) / 1000;
+        b.flex.grow = Math.round(dv.grow * (1 - r) * 1000) / 1000;
+      });
       return;
     }
     if (drag.kind === "move") {
@@ -307,7 +401,7 @@ export function Canvas({ preview, zoom, grid, snap, interactive }: Props) {
 
   function onPointerUp() {
     if (!drag) return;
-    if (drag.kind === "move" || drag.kind === "resize") end();
+    if (drag.kind === "move" || drag.kind === "resize" || drag.kind === "divider") end();
     if (drag.kind === "lasso") {
       const x0 = Math.min(drag.start.x, drag.cur.x);
       const x1 = Math.max(drag.start.x, drag.cur.x);
@@ -374,7 +468,7 @@ export function Canvas({ preview, zoom, grid, snap, interactive }: Props) {
       />
       <svg
         ref={svgRef}
-        className="absolute inset-0 touch-none"
+        className="absolute inset-0 touch-none select-none"
         width={wPx}
         height={hPx}
         viewBox={`0 0 ${pageMm.widthMm} ${pageMm.heightMm}`}
@@ -390,7 +484,18 @@ export function Canvas({ preview, zoom, grid, snap, interactive }: Props) {
         {entries.map((en) => {
           const n = find(doc, en.nodeId)?.node;
           if (n?.type !== "frame") return null;
-          return <rect key={`f-${en.nodeId}`} x={en.xMm} y={en.yMm} width={en.widthMm} height={en.heightMm} fill="none" stroke="#94a3b8" strokeWidth={sw} strokeDasharray={`${3 / scale} ${2 / scale}`} pointerEvents="none" />;
+          const empty = n.children.length === 0;
+          const fs = Math.max(0.8, Math.min(2.6, en.heightMm * 0.28, en.widthMm * 0.16));
+          return (
+            <g key={`f-${en.nodeId}`} pointerEvents="none" data-empty-cell={empty || undefined}>
+              <rect x={en.xMm} y={en.yMm} width={en.widthMm} height={en.heightMm} fill={empty ? "rgba(37,99,235,0.06)" : "none"} stroke={empty ? "#60a5fa" : "#94a3b8"} strokeWidth={sw} strokeDasharray={`${3 / scale} ${2 / scale}`} />
+              {empty && en.widthMm > 4 && en.heightMm > 2 && (
+                <text x={en.xMm + en.widthMm / 2} y={en.yMm + en.heightMm / 2} fontSize={fs} textAnchor="middle" dominantBaseline="central" fill="#3b82f6" style={{ fontFamily: "system-ui, sans-serif" }}>
+                  {emptyLabel}
+                </text>
+              )}
+            </g>
+          );
         })}
         {/* diagnostics markers */}
         {[...diagNodes].map(([id, sev]) => {
@@ -422,6 +527,23 @@ export function Canvas({ preview, zoom, grid, snap, interactive }: Props) {
                     onPointerDown={(e) => startResize(e, id, h)}
                   />
                 ))}
+            </g>
+          );
+        })}
+        {/* draggable lines between cells */}
+        {interactive && tool === "select" && dividers.map((dv) => {
+          const active = drag?.kind === "divider" && drag.div.a === dv.a && drag.div.b === dv.b;
+          const thick = 8 / scale;
+          const [x1, y1, x2, y2] = dv.row ? [dv.at, dv.from, dv.at, dv.to] : [dv.from, dv.at, dv.to, dv.at];
+          return (
+            <g key={`dv-${dv.a}-${dv.b}`} className="group" data-testid="cell-divider" data-divider={`${dv.a}|${dv.b}`}>
+              <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="transparent" strokeWidth={thick} style={{ cursor: dv.row ? "col-resize" : "row-resize" }} onPointerDown={(e) => startDivider(e, dv)} />
+              <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#2563eb" strokeWidth={2 * sw} pointerEvents="none" className={active ? "" : "opacity-0 group-hover:opacity-100"} />
+              {active && (
+                <text x={dv.row ? dv.at : (dv.from + dv.to) / 2} y={dv.row ? (dv.from + dv.to) / 2 : dv.at} fontSize={Math.max(1.2, 11 / scale)} textAnchor="middle" dominantBaseline="central" fill="#1d4ed8" stroke="white" strokeWidth={3 / scale} paintOrder="stroke" pointerEvents="none" style={{ fontFamily: "system-ui, sans-serif" }}>
+                  {Math.round(drag.ratio * 100)} % | {Math.round((1 - drag.ratio) * 100)} %
+                </text>
+              )}
             </g>
           );
         })}

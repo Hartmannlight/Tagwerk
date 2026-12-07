@@ -68,6 +68,16 @@ export function validateDocument(input: unknown): Diagnostic[] {
     if (keys.has(f.key)) err("duplicate_field", `Feld "${f.key}" doppelt`, { field: f.key });
     keys.add(f.key);
     if (f.type === "enum" && !(f.options && f.options.length)) err("enum_without_options", `Feld "${f.key}" vom Typ enum braucht options`, { field: f.key });
+    if (f.type === "list") {
+      const ik = new Set<string>();
+      for (const it of f.itemFields ?? []) {
+        if (ik.has(it.key)) err("duplicate_field", `Feld "${f.key}.${it.key}" doppelt`, { field: f.key });
+        ik.add(it.key);
+        if (it.type === "list" || it.itemFields) err("nested_list", `Feld "${f.key}.${it.key}": Listen in Listen sind nicht möglich`, { field: f.key });
+        if (it.type === "enum" && !(it.options && it.options.length)) err("enum_without_options", `Feld "${f.key}.${it.key}" vom Typ enum braucht options`, { field: f.key });
+      }
+      if (!ik.size) err("list_without_fields", `Feld "${f.key}" vom Typ list braucht itemFields`, { field: f.key });
+    } else if (f.itemFields) err("item_fields_without_list", `Feld "${f.key}": itemFields nur bei Typ list`, { field: f.key });
     if (f.pattern) {
       try {
         new RegExp(f.pattern, "u");
@@ -82,7 +92,25 @@ export function validateDocument(input: unknown): Diagnostic[] {
   const nodeIds = new Set<string>();
   let count = 0;
   const { widthMm, heightMm } = designSize(doc);
+  const listFields = new Map(doc.fields.filter((f) => f.type === "list").map((f) => [f.key, new Set((f.itemFields ?? []).map((i) => i.key))]));
   for (const page of doc.pages) {
+    // D-171: which nodes are inside a repeat frame, and with which element fields
+    const itemScope = new Map<string, Set<string>>();
+    const scan = (n: LabelNode, scope: Set<string> | undefined) => {
+      if (scope) itemScope.set(n.id, scope);
+      let inner = scope;
+      if (n.type === "frame" && n.repeat) {
+        const where = { nodeId: n.id, pageId: page.id };
+        const lf = listFields.get(n.repeat.field);
+        if (scope) err("repeat_nested", `Rahmen "${n.id}": Wiederholung in Wiederholung ist nicht möglich`, where);
+        else if (!lf) err("repeat_field", `Rahmen "${n.id}": "${n.repeat.field}" ist kein Listenfeld`, where);
+        if (n.layout.mode !== "flow") err("repeat_layout", `Rahmen "${n.id}": Wiederholung nur in flow-Rahmen`, where);
+        if (!n.children.length) err("repeat_empty", `Rahmen "${n.id}": Wiederholung ohne Inhalt`, where);
+        inner = scope ?? lf ?? new Set();
+      }
+      if (n.type === "frame") n.children.forEach((c) => scan(c, inner));
+    };
+    scan(page.root, undefined);
     if (pageIds.has(page.id)) err("duplicate_page_id", `Seiten-ID "${page.id}" doppelt`, { pageId: page.id });
     pageIds.add(page.id);
     walkNodes(page.root, (n, depth, parent) => {
@@ -107,12 +135,13 @@ export function validateDocument(input: unknown): Diagnostic[] {
         conditionFields(n.visibleWhen, fs);
         for (const f of fs) {
           const root = f.split(".")[0]!;
-          if (!keys.has(root) && !["copy", "record", "page", "counter", "printer", "media", "user", "job", "now", "today"].includes(root)) {
+          const inItem = itemScope.has(n.id) && (root === "item" || root === "repeat");
+          if (!inItem && !keys.has(root) && !["copy", "record", "page", "counter", "printer", "media", "user", "job", "now", "today"].includes(root)) {
             err("unknown_reference", `Bedingung verweist auf unbekanntes Feld "${f}"`, where);
           }
         }
       }
-      const check = (s: string) => diags.push(...checkTemplate(s, keys, where));
+      const check = (s: string) => diags.push(...checkTemplate(s, keys, where, itemScope.get(n.id)));
       switch (n.type) {
         case "text":
           if (typeof n.content === "string") check(n.content);
@@ -123,7 +152,11 @@ export function validateDocument(input: unknown): Diagnostic[] {
           check(n.value);
           break;
         case "image":
-          if ("binding" in n.source) check(n.source.binding);
+          if ("binding" in n.source) {
+            check(n.source.binding);
+            if (itemScope.has(n.id) && /\{\{\s*item\./.test(n.source.binding))
+              err("repeat_image", `Bild "${n.id}": Bilder aus Listen-Elementen werden noch nicht unterstützt`, where);
+          }
           break;
         case "table":
           if (Array.isArray(n.rows)) n.rows.forEach((r) => r.forEach(check));
@@ -167,7 +200,7 @@ export function validateData(doc: Pick<LabelDocument, "fields">, data: Record<st
   const e = (f: FieldDef, code: string, message: string) => diags.push({ severity: "error", code, message, field: f.key });
   for (const f of doc.fields) {
     const v = data[f.key] ?? f.default;
-    if (isBlank(v) || (f.type === "rows" && Array.isArray(v) && v.length === 0)) {
+    if (isBlank(v) || ((f.type === "rows" || f.type === "list") && Array.isArray(v) && v.length === 0)) {
       if (f.required) e(f, "required", `${f.label}: Pflichtfeld`);
       continue;
     }
@@ -226,6 +259,19 @@ export function validateData(doc: Pick<LabelDocument, "fields">, data: Record<st
       case "rows":
         if (!Array.isArray(v) || !v.every((r) => Array.isArray(r) && r.every((c) => typeof c === "string"))) e(f, "type", `${f.label}: Tabelle (string[][]) erwartet`);
         break;
+      case "list": {
+        if (!Array.isArray(v) || !v.every((x) => typeof x === "object" && x !== null && !Array.isArray(x))) {
+          e(f, "type", `${f.label}: Liste von Objekten erwartet`);
+          break;
+        }
+        if ((f.min !== undefined && v.length < f.min) || (f.max !== undefined && v.length > f.max)) e(f, "range", `${f.label}: ${v.length} Einträge, erlaubt ${f.min ?? 0}..${f.max ?? "∞"}`);
+        if (v.length > LIMITS.maxRecords) e(f, "range", `${f.label}: mehr als ${LIMITS.maxRecords} Einträge`);
+        v.slice(0, LIMITS.maxRecords).forEach((x, i) => {
+          for (const d of validateData({ fields: f.itemFields ?? [] }, x as Record<string, unknown>))
+            diags.push({ ...d, field: `${f.key}[${i}].${d.field}`, message: `${f.label} ${i + 1}: ${d.message}` });
+        });
+        break;
+      }
     }
   }
   return diags;

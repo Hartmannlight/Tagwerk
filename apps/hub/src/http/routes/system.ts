@@ -7,11 +7,15 @@ import { forbidden, unauthorized } from "../../lib/errors.ts";
 import { safeEqualHex, sha256 } from "../../lib/crypto.ts";
 import type { HubEvent } from "../../modules/events/bus.ts";
 import type { Principal } from "../../modules/auth/service.ts";
+import { createReadStream, rmSync } from "node:fs";
+import { join } from "node:path";
+import { createBackup } from "../../modules/backup/service.ts";
+import { HUB_VERSION } from "../../modules/nodes/gateway.ts";
 import { need } from "../guard.ts";
 
-/** Event visibility (spec 6.4): without jobs:manage only own jobs. */
+/** Event visibility (spec 6.4): without jobs:manage only own jobs and label sets. */
 function visible(p: Principal, e: HubEvent): boolean {
-  if (!e.type.startsWith("job.")) return true;
+  if (!e.type.startsWith("job.") && !e.type.startsWith("batch.")) return true;
   if (p.perms.has("jobs:manage")) return true;
   const pl = e.payload as { userId?: string | null; apiKeyId?: string | null };
   return p.kind === "user" ? pl.userId === p.id : pl.apiKeyId === p.id;
@@ -37,6 +41,8 @@ export function systemRoutes(app: FastifyInstance, hub: Hub) {
           showTestPrinter: z.boolean().optional(),
           defaultMaxLabelsPerJob: z.number().int().min(1).max(100000).optional(),
           ippMaxLabelsPerJob: z.number().int().min(1).max(100000).optional(),
+          allowPrivateWebhookTargets: z.boolean().optional(),
+          apiKeyRateLimitPerMinute: z.number().int().min(1).max(100000).optional(),
         }),
       },
     },
@@ -110,6 +116,21 @@ export function systemRoutes(app: FastifyInstance, hub: Hub) {
   );
 
   // ------------------------------------------------------------------ health & metrics (spec 6.3, 13)
+  // spec 13.5 / ADM-04: consistent backup while running, streamed as download
+  r.post("/backup", { schema: { tags: ["admin"] } }, async (req, reply) => {
+    const p = need(req, "admin");
+    const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+    const file = join(hub.config.dataDir, "tmp", `download-${stamp}-${process.pid}.tar.zst`);
+    const manifest = await createBackup({ dataDir: hub.config.dataDir, sqlite: hub.sqlite, version: HUB_VERSION, outFile: file });
+    hub.audit.log(p, "backup.create", { type: "hub", id: "backup" }, { files: manifest.files.length }, req.ip);
+    const stream = createReadStream(file);
+    stream.on("close", () => rmSync(file, { force: true }));
+    return reply
+      .header("Content-Type", "application/zstd")
+      .header("Content-Disposition", `attachment; filename="tagwerk-backup-${stamp}.tar.zst"`)
+      .send(stream);
+  });
+
   r.get("/healthz", { config: { public: true }, schema: { tags: ["system"] } }, async () => ({ ok: true }));
   r.get("/readyz", { config: { public: true }, schema: { tags: ["system"] } }, async (_req, reply) => {
     try {

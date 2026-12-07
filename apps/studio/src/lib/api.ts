@@ -202,6 +202,24 @@ export interface Job {
   reprintOf: string | null;
   hasArtifact: boolean;
   links: { self: string; labels: string | null };
+  batchId?: string | null;
+  batchIndex?: number | null;
+}
+
+/** label set (D-169, POST /print/batch) */
+export interface Batch {
+  id: string;
+  title: string;
+  source: string;
+  createdAt: string;
+  finishedAt: string | null;
+  reprintOf: string | null;
+  state: "active" | "held" | "completed" | "finished_with_errors";
+  jobCount: number;
+  labelCount: number;
+  labelsDone: number;
+  counts: Partial<Record<JobState, number>>;
+  jobs: Job[];
 }
 
 export interface JobDetail extends Job {
