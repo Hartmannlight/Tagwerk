@@ -6,7 +6,7 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import type { QueryClient } from "@tanstack/react-query";
-import { ApiError, get, type Me } from "./lib/api.ts";
+import { ApiError, get, type Me, type Page, type Printer } from "./lib/api.ts";
 import { Shell } from "./components/Shell.tsx";
 import { SetupPage } from "./pages/Setup.tsx";
 import { LoginPage } from "./pages/Login.tsx";
@@ -18,6 +18,8 @@ import { IntegrationsPage } from "./pages/Integrations.tsx";
 import { SystemPage } from "./pages/System.tsx";
 import { TemplateDetailPage, TemplatesPage } from "./pages/Templates.tsx";
 import { DesignerPage } from "./designer/Designer.tsx";
+import { KioskPage } from "./pages/Kiosk.tsx";
+import { StatsPage } from "./pages/Stats.tsx";
 
 interface Ctx {
   qc: QueryClient;
@@ -50,24 +52,40 @@ const loginRoute = createRoute({
   component: LoginPage,
 });
 
+async function signedIn(qc: QueryClient): Promise<Me> {
+  if ((await setupStatus(qc)).needsSetup) throw redirect({ to: "/setup" });
+  try {
+    return await qc.fetchQuery({ queryKey: ["me"], queryFn: () => get<Me>("/auth/me"), staleTime: 60_000 });
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) throw redirect({ to: "/login" });
+    throw e;
+  }
+}
+
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
   beforeLoad: async ({ context }) => {
-    if ((await setupStatus(context.qc)).needsSetup) throw redirect({ to: "/setup" });
-    try {
-      const me = await context.qc.fetchQuery({
-        queryKey: ["me"],
-        queryFn: () => get<Me>("/auth/me"),
-        staleTime: 60_000,
-      });
-      return { me };
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 401) throw redirect({ to: "/login" });
-      throw e;
+    const me = await signedIn(context.qc);
+    // kiosk accounts only ever see the kiosk view (D-172): first released printer
+    if (me.user.role === "kiosk") {
+      const printers = await get<Page<Printer>>("/printers").catch(() => null);
+      throw redirect({ to: "/kiosk/$printerId", params: { printerId: printers?.items[0]?.id ?? "none" } });
     }
+    return { me };
   },
   component: Shell,
+});
+
+/** kiosk view (spec 10.10): outside the shell, no navigation */
+const kioskRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/kiosk/$printerId",
+  beforeLoad: async ({ context }) => ({ me: await signedIn(context.qc) }),
+  component: function KioskRoute() {
+    const { printerId } = kioskRoute.useParams();
+    return <KioskPage key={printerId} printerId={printerId} />;
+  },
 });
 
 const quickRoute = createRoute({ getParentRoute: () => appRoute, path: "/", component: QuickPrintPage });
@@ -93,6 +111,14 @@ const systemRoute = createRoute({
     if (!context.me?.permissions.includes("admin")) throw redirect({ to: "/" });
   },
   component: SystemPage,
+});
+const statsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/stats",
+  beforeLoad: ({ context }: { context: { me?: Me } }) => {
+    if (!context.me?.permissions.includes("stats:read")) throw redirect({ to: "/" });
+  },
+  component: StatsPage,
 });
 const templatesRoute = createRoute({ getParentRoute: () => appRoute, path: "/templates", component: TemplatesPage });
 const templateRoute = createRoute({
@@ -126,7 +152,8 @@ const designerRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   setupRoute,
   loginRoute,
-  appRoute.addChildren([quickRoute, jobsRoute, printersRoute, nodesRoute, integrationsRoute, systemRoute, templatesRoute, templateRoute, designerNewRoute, designerRoute]),
+  kioskRoute,
+  appRoute.addChildren([quickRoute, jobsRoute, printersRoute, nodesRoute, integrationsRoute, systemRoute, statsRoute, templatesRoute, templateRoute, designerNewRoute, designerRoute]),
 ]);
 
 export const router = createRouter({ routeTree, context: { qc: undefined! }, defaultPreload: "intent" });

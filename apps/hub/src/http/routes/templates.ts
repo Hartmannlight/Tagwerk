@@ -34,8 +34,14 @@ export function templateRoutes(app: FastifyInstance, hub: Hub) {
       },
     },
     async (req) => {
-      need(req, "templates:read");
-      const items = hub.templates.list(req.query).map((t) => ({
+      const p = need(req, "templates:read");
+      let rows = hub.templates.list(req.query);
+      // D-172: a kiosk user sees only the templates released for the kiosk
+      if (p.kind === "user" && p.user.role === "kiosk") {
+        const ids = hub.settings.get().kioskTemplateIds;
+        rows = rows.filter((t) => (ids.length ? ids.includes(t.id) : t.kind === "quickformat"));
+      }
+      const items = rows.map((t) => ({
         ...meta(t),
         ...(req.query.withDocument
           ? { document: hub.templates.version(t.id, t.currentVersion)?.document }

@@ -24,6 +24,24 @@ function visible(p: Principal, e: HubEvent): boolean {
 export function systemRoutes(app: FastifyInstance, hub: Hub) {
   const r = app.withTypeProvider<ZodTypeProvider>();
 
+  // statistics (spec 6 "Statistik", 10.8)
+  const period = z.object({ from: z.string().optional(), to: z.string().optional() });
+  r.get("/stats/summary", { schema: { tags: ["stats"], querystring: period } }, async (req) => {
+    need(req, "stats:read");
+    return hub.stats.summary(req.query.from, req.query.to);
+  });
+  r.get(
+    "/stats/breakdown",
+    { schema: { tags: ["stats"], querystring: period.extend({ by: z.enum(["printer", "template", "roll", "user", "apiKey", "source"]) }) } },
+    async (req) => {
+      need(req, "stats:read");
+      return hub.stats.breakdown(req.query.by, req.query.from, req.query.to);
+    },
+  );
+  r.get("/stats/rolls", { schema: { tags: ["stats"], querystring: z.object({ windowDays: z.coerce.number().int().min(1).max(365).optional() }) } }, async (req) => {
+    need(req, "stats:read");
+    return hub.stats.rolls(req.query.windowDays);
+  });
   r.get("/settings", { schema: { tags: ["admin"] } }, async (req) => {
     need(req);
     return { ...hub.settings.get(), zplPreview: hub.zplPreview.available };
@@ -43,6 +61,8 @@ export function systemRoutes(app: FastifyInstance, hub: Hub) {
           ippMaxLabelsPerJob: z.number().int().min(1).max(100000).optional(),
           allowPrivateWebhookTargets: z.boolean().optional(),
           apiKeyRateLimitPerMinute: z.number().int().min(1).max(100000).optional(),
+          kioskPrinterIds: z.array(z.string()).max(100).optional(),
+          kioskTemplateIds: z.array(z.string()).max(500).optional(),
         }),
       },
     },
@@ -59,12 +79,17 @@ export function systemRoutes(app: FastifyInstance, hub: Hub) {
     {
       schema: {
         tags: ["admin"],
-        querystring: z.object({ limit: z.coerce.number().int().min(1).max(500).optional() }),
+        querystring: z.object({
+          limit: z.coerce.number().int().min(1).max(500).optional(),
+          cursor: z.string().optional(),
+          action: z.string().max(64).optional(),
+          actor: z.string().max(64).optional(),
+        }),
       },
     },
     async (req) => {
       need(req, "admin");
-      return { items: hub.audit.list(req.query.limit ?? 100), nextCursor: null };
+      return hub.audit.list(req.query);
     },
   );
 

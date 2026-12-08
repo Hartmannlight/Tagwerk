@@ -14,6 +14,10 @@ export interface HubSettings {
   allowPrivateWebhookTargets: boolean;
   /** requests per minute and API key (spec 6.2) */
   apiKeyRateLimitPerMinute: number;
+  /** D-172: printers a kiosk user may print on (empty: none) */
+  kioskPrinterIds: string[];
+  /** D-172: templates (ids, quick formats "qf-…" included) a kiosk user may print (empty: all quick formats) */
+  kioskTemplateIds: string[];
 }
 
 export class SettingsService {
@@ -31,6 +35,8 @@ export class SettingsService {
       ippMaxLabelsPerJob: 20,
       allowPrivateWebhookTargets: true,
       apiKeyRateLimitPerMinute: 600,
+      kioskPrinterIds: [],
+      kioskTemplateIds: [],
       ...defaults,
     };
   }

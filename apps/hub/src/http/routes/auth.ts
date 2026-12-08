@@ -60,6 +60,38 @@ export function authRoutes(app: FastifyInstance, hub: Hub) {
     },
   );
 
+  // sign-in methods for the login page (spec 12, D-174)
+  r.get("/auth/methods", { config: { public: true }, schema: { tags: ["auth"] } }, async () => ({
+    password: true,
+    oidc: hub.oidc.enabled ? { name: hub.oidc.name } : null,
+  }));
+
+  const OIDC_COOKIE = "tw_oidc";
+  const callbackUrl = (req: { protocol: string; host: string }) =>
+    `${hub.config.publicUrl?.replace(/\/$/, "") ?? `${req.protocol}://${req.host}`}/api/v1/auth/oidc/callback`;
+
+  r.get("/auth/oidc/login", { config: { public: true }, schema: { tags: ["auth"] } }, async (req, reply) => {
+    const { url, state } = await hub.oidc.start(callbackUrl(req));
+    reply.setCookie(OIDC_COOKIE, state, { path: "/api/v1/auth/oidc", httpOnly: true, sameSite: "lax", secure: req.protocol === "https", maxAge: 600 });
+    return reply.redirect(url, 302);
+  });
+
+  r.get("/auth/oidc/callback", { config: { public: true }, schema: { tags: ["auth"] } }, async (req, reply) => {
+    reply.clearCookie(OIDC_COOKIE, { path: "/api/v1/auth/oidc" });
+    try {
+      const id = await hub.oidc.finish(new URL(req.url, callbackUrl(req)), req.cookies[OIDC_COOKIE]);
+      const user = hub.auth.oidcSignIn({ ...id, defaultRole: hub.config.oidcDefaultRole ?? null });
+      setSessionCookie(reply, req, hub.auth.startSession(user.id, { ip: req.ip, userAgent: req.headers["user-agent"] }));
+      hub.audit.log({ kind: "user", id: user.id }, "login", { type: "user", id: user.id }, { method: "oidc", role: user.role }, req.ip);
+      return reply.redirect("/", 302);
+    } catch (e) {
+      const code = e instanceof AppError ? e.code : "oidc_failed";
+      req.log.warn({ err: e }, "oidc sign-in failed");
+      hub.audit.log({ kind: "system", id: null }, "login.failed", {}, { method: "oidc", code }, req.ip);
+      return reply.redirect(`/login?error=${encodeURIComponent(code)}`, 302);
+    }
+  });
+
   r.post(
     "/auth/login",
     {
@@ -130,10 +162,37 @@ export function authRoutes(app: FastifyInstance, hub: Hub) {
   );
 
   // users (admin)
-  r.get("/users", { schema: { tags: ["admin"] } }, async (req) => {
-    need(req, "admin");
-    return { items: hub.auth.listUsers(), nextCursor: null };
-  });
+  r.get(
+    "/users",
+    { schema: { tags: ["admin"], querystring: z.object({ includeDisabled: z.enum(["true", "false"]).optional() }) } },
+    async (req) => {
+      need(req, "admin");
+      return { items: hub.auth.listUsers(req.query.includeDisabled === "true"), nextCursor: null };
+    },
+  );
+  r.patch(
+    "/users/:id",
+    {
+      schema: {
+        tags: ["admin"],
+        params: z.object({ id: z.string() }),
+        body: z.object({
+          displayName: z.string().max(100).optional(),
+          role: RoleSchema.optional(),
+          locale: z.enum(["de", "en"]).optional(),
+          disabled: z.boolean().optional(),
+          password: z.string().max(512).optional(),
+        }),
+      },
+    },
+    async (req) => {
+      const p = need(req, "admin");
+      const u = await hub.auth.updateUser(req.params.id, req.body, p.id);
+      const { password, ...logged } = req.body;
+      hub.audit.log(p, "user.update", { type: "user", id: u.id }, { ...logged, ...(password !== undefined ? { passwordReset: true } : {}) }, req.ip);
+      return u;
+    },
+  );
   r.post(
     "/users",
     {

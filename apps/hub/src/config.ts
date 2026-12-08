@@ -33,6 +33,19 @@ const ConfigSchema = z.object({
   renderWorkers: z.coerce.number().int().min(1).max(16).optional(),
   /** seconds a printing job may stay without node contact before becoming `unknown` (spec 5.3: 120 s) */
   unknownTimeoutSec: z.coerce.number().int().positive(),
+  /** OIDC sign-in (spec 12, D-174): unset issuer → off */
+  oidcIssuer: z.string().url().optional(),
+  oidcClientId: z.string().optional(),
+  oidcClientSecret: z.string().optional(),
+  oidcScopes: z.string(),
+  oidcGroupsClaim: z.string(),
+  /** "group=role,group=role" – highest role of all matching groups wins */
+  oidcRoleMap: z.string().optional(),
+  /** role for new accounts no group maps; unset → such accounts are refused */
+  oidcDefaultRole: z.enum(["admin", "designer", "operator", "kiosk"]).optional(),
+  oidcName: z.string(),
+  /** plain-http issuers (tests, closed LANs) */
+  oidcAllowHttp: bool,
 });
 export type Config = z.infer<typeof ConfigSchema>;
 
@@ -66,6 +79,15 @@ export function loadConfig(e: NodeJS.ProcessEnv = process.env, overrides: Partia
     studioDir: env("TAGWERK_STUDIO_DIR", e),
     renderWorkers: env("TAGWERK_RENDER_WORKERS", e),
     unknownTimeoutSec: env("TAGWERK_UNKNOWN_TIMEOUT_SEC", e) ?? 120,
+    oidcIssuer: env("TAGWERK_OIDC_ISSUER", e) || undefined,
+    oidcClientId: env("TAGWERK_OIDC_CLIENT_ID", e) || undefined,
+    oidcClientSecret: env("TAGWERK_OIDC_CLIENT_SECRET", e) || undefined,
+    oidcScopes: env("TAGWERK_OIDC_SCOPES", e) || "openid profile email groups",
+    oidcGroupsClaim: env("TAGWERK_OIDC_GROUPS_CLAIM", e) || "groups",
+    oidcRoleMap: env("TAGWERK_OIDC_ROLE_MAP", e) || undefined,
+    oidcDefaultRole: env("TAGWERK_OIDC_DEFAULT_ROLE", e) || undefined,
+    oidcName: env("TAGWERK_OIDC_NAME", e) || "SSO",
+    oidcAllowHttp: env("TAGWERK_OIDC_ALLOW_HTTP", e) ?? false,
     ...overrides,
   });
 }

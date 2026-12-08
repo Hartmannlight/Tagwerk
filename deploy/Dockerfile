@@ -67,7 +67,9 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system --gid 10001 tagwerk \
  && useradd --system --uid 10001 --gid tagwerk --home-dir /data --shell /usr/sbin/nologin tagwerk \
- && mkdir -p /data && chown tagwerk:tagwerk /data
+ && mkdir -p /data && chown tagwerk:tagwerk /data \
+ && printf '#!/bin/sh\n# tagwerk-hub <openapi|seed|backup|restore> (spec 13.5)\nexec node /app/apps/hub/src/cli.ts "$@"\n' > /usr/local/bin/tagwerk-hub \
+ && chmod 755 /usr/local/bin/tagwerk-hub
 WORKDIR /app
 COPY --from=prod-deps /app ./
 COPY --from=studio /app/apps/studio/dist ./apps/studio/dist

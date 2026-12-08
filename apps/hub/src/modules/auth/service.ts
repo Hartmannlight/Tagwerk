@@ -63,6 +63,18 @@ export function toPublicUser(u: typeof schema.users.$inferSelect): PublicUser {
   };
 }
 
+export interface AdminUser extends PublicUser {
+  disabled: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+  /** signs in through the identity provider (D-174); no local password */
+  sso: boolean;
+}
+
+export function toAdminUser(u: typeof schema.users.$inferSelect): AdminUser {
+  return { ...toPublicUser(u), disabled: !!u.disabledAt, createdAt: u.createdAt, lastLoginAt: u.lastLoginAt, sso: !!u.oidcSub };
+}
+
 export class AuthService {
   private db: Db;
   private ipHits = new Map<string, number[]>();
@@ -108,6 +120,7 @@ export class AuthService {
       lastLoginAt: null,
       failedLogins: 0,
       lockedUntil: null,
+      oidcSub: null,
     });
   }
 
@@ -142,7 +155,8 @@ export class AuthService {
         headers: { "Retry-After": String(Math.ceil((Date.parse(u.lockedUntil) - Date.now()) / 1000)) },
       });
     }
-    if (!(await verifyPassword(u.passwordHash, password))) {
+    // SSO accounts (D-174) carry no password hash; they never sign in locally
+    if (u.passwordHash.startsWith("!") || !(await verifyPassword(u.passwordHash, password))) {
       const failed = u.failedLogins + 1;
       const lockMs = failed >= LOCK_AFTER ? Math.min(15 * 60_000, 2 ** (failed - LOCK_AFTER) * 15_000) : 0;
       this.db
@@ -179,13 +193,18 @@ export class AuthService {
     meta: { ip?: string; userAgent?: string },
   ): Promise<{ token: string; user: PublicUser }> {
     const u = await this.checkPassword(username, password);
+    return { token: this.startSession(u.id, meta), user: toPublicUser(u) };
+  }
+
+  /** New session for an already authenticated user (password or OIDC). */
+  startSession(userId: string, meta: { ip?: string; userAgent?: string }): string {
     const token = newSessionToken();
     const now = new Date();
     this.db
       .insert(schema.sessions)
       .values({
         idHash: sha256(token),
-        userId: u.id,
+        userId,
         createdAt: now.toISOString(),
         lastSeenAt: now.toISOString(),
         expiresAt: new Date(now.getTime() + SESSION_DAYS * 86400_000).toISOString(),
@@ -193,7 +212,40 @@ export class AuthService {
         userAgent: meta.userAgent?.slice(0, 300) ?? null,
       })
       .run();
-    return { token, user: toPublicUser(u) };
+    return token;
+  }
+
+  /**
+   * OIDC sign-in (spec 12, D-174): the account is found by `sub`; unknown subjects get a new account. `role` comes
+   * from the group mapping – null means "no mapping configured", which keeps an existing account's role.
+   */
+  oidcSignIn(c: { sub: string; username: string; displayName: string; role: Role | null; defaultRole: Role | null; locale?: string }): PublicUser {
+    const now = nowIso();
+    const u = this.db.select().from(schema.users).where(eq(schema.users.oidcSub, c.sub)).get();
+    if (u) {
+      if (u.disabledAt) throw new AppError(403, "account_disabled", "Konto deaktiviert");
+      const role = c.role ?? u.role;
+      this.db.update(schema.users).set({ role, lastLoginAt: now, displayName: c.displayName || u.displayName }).where(eq(schema.users.id, u.id)).run();
+      return toPublicUser({ ...u, role, displayName: c.displayName || u.displayName });
+    }
+    const role = c.role ?? c.defaultRole;
+    if (!role) throw new AppError(403, "oidc_no_role", "Keine Tagwerk-Rolle für dieses Konto");
+    const base = c.username.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 56) || "user";
+    let username = base.length >= 2 ? base : `${base}-sso`;
+    for (let i = 2; this.db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.username, username)).get(); i++) username = `${base}-${i}`;
+    const row = {
+      id: newId("usr"),
+      username,
+      displayName: c.displayName.trim() || username,
+      passwordHash: "!oidc",
+      role,
+      locale: c.locale === "en" ? "en" : "de",
+      createdAt: now,
+      lastLoginAt: now,
+      oidcSub: c.sub,
+    };
+    this.db.insert(schema.users).values(row).run();
+    return toPublicUser({ ...row, defaultPrinterId: null, disabledAt: null, failedLogins: 0, lockedUntil: null });
   }
 
   logout(sessionHash: string) {
@@ -344,8 +396,57 @@ export class AuthService {
     this.db.delete(schema.sessions).where(lt(schema.sessions.expiresAt, cutoff)).run();
   }
 
-  listUsers(): PublicUser[] {
-    return this.db.select().from(schema.users).where(isNull(schema.users.disabledAt)).all().map(toPublicUser);
+  listUsers(includeDisabled = false): AdminUser[] {
+    const q = this.db.select().from(schema.users);
+    return (includeDisabled ? q : q.where(isNull(schema.users.disabledAt)))
+      .all()
+      .sort((a, b) => a.username.localeCompare(b.username))
+      .map(toAdminUser);
+  }
+
+  getUser(id: string): AdminUser | undefined {
+    const u = this.db.select().from(schema.users).where(eq(schema.users.id, id)).get();
+    return u ? toAdminUser(u) : undefined;
+  }
+
+  /**
+   * PATCH /users/{id} (spec 10.9, D-172): name, role, language, disable/enable, password reset. Disabling and a new
+   * password end all sessions of the user; the last active admin can neither be demoted nor disabled.
+   */
+  async updateUser(
+    id: string,
+    patch: { displayName?: string; role?: Role; locale?: string; disabled?: boolean; password?: string },
+    actorId?: string,
+  ): Promise<AdminUser> {
+    const u = this.db.select().from(schema.users).where(eq(schema.users.id, id)).get();
+    if (!u) throw new AppError(404, "not_found", "Benutzer nicht gefunden");
+    const losesAdmin = u.role === "admin" && !u.disabledAt && ((patch.role && patch.role !== "admin") || patch.disabled === true);
+    if (losesAdmin) {
+      const admins = this.db
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(and(eq(schema.users.role, "admin"), isNull(schema.users.disabledAt)))
+        .all();
+      if (admins.length <= 1) throw new AppError(409, "last_admin", "Der letzte Admin kann nicht herabgestuft oder deaktiviert werden");
+    }
+    if (patch.disabled === true && actorId === id) throw new AppError(409, "self_disable", "Das eigene Konto kann nicht deaktiviert werden");
+    const set: Partial<typeof schema.users.$inferInsert> = {};
+    if (patch.displayName !== undefined) set.displayName = patch.displayName.trim() || u.username;
+    if (patch.role !== undefined) set.role = patch.role;
+    if (patch.locale !== undefined) set.locale = patch.locale;
+    if (patch.disabled !== undefined) set.disabledAt = patch.disabled ? (u.disabledAt ?? nowIso()) : null;
+    if (patch.password !== undefined) {
+      const policy = checkPasswordPolicy(patch.password);
+      if (policy)
+        throw new AppError(400, "weak_password", policy, { errors: [{ path: "password", code: "weak_password", message: policy }] });
+      set.passwordHash = await hashPassword(patch.password);
+      set.failedLogins = 0;
+      set.lockedUntil = null;
+    }
+    if (Object.keys(set).length) this.db.update(schema.users).set(set).where(eq(schema.users.id, id)).run();
+    if (patch.disabled === true || patch.password !== undefined)
+      this.db.delete(schema.sessions).where(eq(schema.sessions.userId, id)).run();
+    return this.getUser(id)!;
   }
 }
 

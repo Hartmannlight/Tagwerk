@@ -1,6 +1,6 @@
 import { Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutTemplate, ListChecks, LogOut, Moon, Network, Printer as PrinterIcon, Tag, Languages, Plug, Settings } from "lucide-react";
+import { LayoutTemplate, ListChecks, LogOut, Moon, Network, Printer as PrinterIcon, Tag, Languages, Plug, Settings, BarChart3 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useEffect } from "react";
 import { get, post, type Me, type Page, type Printer } from "../lib/api.ts";
@@ -38,6 +38,7 @@ export function Shell() {
     { to: "/templates", label: t("nav.templates"), icon: LayoutTemplate },
     { to: "/jobs", label: t("nav.jobs"), icon: ListChecks },
     { to: "/printers", label: t("nav.printers"), icon: PrinterIcon },
+    ...(me.data?.permissions.includes("stats:read") ? [{ to: "/stats", label: t("nav.stats"), icon: BarChart3 }] : []),
     ...(isAdmin
       ? [
           { to: "/nodes", label: t("nav.nodes"), icon: Network },

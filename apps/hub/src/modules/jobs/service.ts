@@ -507,21 +507,37 @@ export class JobService {
   precheck(body: PrintBody, principal: Principal): void {
     if (body.priority !== undefined && !principal.perms.has("jobs:manage"))
       throw forbidden("Priorität erfordert jobs:manage");
+    this.kioskCheck(principal, body);
     const { doc } = this.resolveDocument(body);
     const records = body.records ?? [body.data ?? {}];
     if (records.length < 1) throw new AppError(400, "validation_failed", "records leer");
     this.validate(doc, records);
     if (body.printer && body.target)
       throw new AppError(400, "validation_failed", "printer und target schließen sich aus");
-    if (body.target) this.route(principal, body.target);
-    else this.resolvePrinter(principal, body.printer);
+    const printer = body.target ? this.route(principal, body.target).printer : this.resolvePrinter(principal, body.printer);
+    this.kioskCheck(principal, body, printer.id);
+  }
+
+  /**
+   * D-172 (spec 12: kiosk users only on released printers/templates): a kiosk user prints only stored templates from
+   * `kioskTemplateIds` (empty: the quick formats) on printers from `kioskPrinterIds`, never inline documents or targets.
+   */
+  kioskCheck(principal: Principal, body: { template?: string; document?: unknown; target?: string }, printerId?: string) {
+    if (principal.kind !== "user" || principal.user.role !== "kiosk") return;
+    const s = this.settings.get();
+    if (body.document !== undefined || !body.template) throw forbidden("Im Kiosk nur freigegebene Vorlagen");
+    if (body.target) throw forbidden("Im Kiosk keine Ziele");
+    const id = this.templates.resolveRef(body.template).template.id;
+    const allowed = s.kioskTemplateIds.length ? s.kioskTemplateIds.includes(id) : id.startsWith("qf-");
+    if (!allowed) throw forbidden("Diese Vorlage ist für den Kiosk nicht freigegeben");
+    if (printerId !== undefined && !s.kioskPrinterIds.includes(printerId)) throw forbidden("Dieser Drucker ist für den Kiosk nicht freigegeben");
   }
 
   /** POST /print. Returns { job, created } (created=false for an idempotent replay). */
   create(
     body: PrintBody,
     principal: Principal,
-    opts: { idempotencyKey?: string; batch?: { id: string; index: number } } = {},
+    opts: { idempotencyKey?: string; batch?: { id: string; index: number }; source?: JobRow["source"] } = {},
   ): { job: JobRow; created: boolean } {
     const scope = principalScope(principal);
     const { dryRun: _d, ...fpBody } = body;
@@ -549,6 +565,7 @@ export class JobService {
     if (body.priority !== undefined && !principal.perms.has("jobs:manage"))
       throw forbidden("Priorität erfordert jobs:manage");
 
+    this.kioskCheck(principal, body);
     const { doc, templateId, templateVersion, name } = this.resolveDocument(body);
     const records = body.records ?? [body.data ?? {}];
     if (records.length < 1) throw new AppError(400, "validation_failed", "records leer");
@@ -557,10 +574,11 @@ export class JobService {
       throw new AppError(400, "validation_failed", "printer und target schließen sich aus");
     const routed = body.target ? this.route(principal, body.target) : null;
     const printer = routed ? routed.printer : this.resolvePrinter(principal, body.printer);
+    this.kioskCheck(principal, body, printer.id);
     const copies = body.copies ?? 1;
     const units = records.length * copies;
     const labelCount = units * doc.pages.length;
-    const source: JobRow["source"] = principal.kind === "api_key" ? "api" : (body.source ?? "studio");
+    const source: JobRow["source"] = opts.source ?? (principal.kind === "api_key" ? "api" : (body.source ?? "studio"));
     const policy = body.policy ?? printer.mismatchPolicy;
     const now = nowIso();
     const userName = principal.kind === "user" ? principal.user.displayName : principal.name;
@@ -959,6 +977,7 @@ export class JobService {
 
   /** Synchronous preview/render for POST /render (no job). */
   async renderOnly(body: RenderBody, principal: Principal) {
+    this.kioskCheck(principal, body);
     const { doc } = this.resolveDocument(body);
     const records = body.records ?? [body.data ?? {}];
     this.validate(doc, records);

@@ -23,6 +23,11 @@ export function printerRoutes(app: FastifyInstance, hub: Hub) {
       if (!hub.settings.get().showTestPrinter)
         rows = rows.filter((x) => !(x.driver === "virtual" && x.nodeId === "nod_local"));
       if (p.kind === "api_key" && p.printerIds) rows = rows.filter((x) => p.printerIds!.includes(x.id));
+      // D-172: a kiosk user sees only the printers released for the kiosk
+      if (p.kind === "user" && p.user.role === "kiosk") {
+        const ids = hub.settings.get().kioskPrinterIds;
+        rows = rows.filter((x) => ids.includes(x.id));
+      }
       return { items: rows.map((x) => hub.printers.dto(x)), nextCursor: null };
     },
   );

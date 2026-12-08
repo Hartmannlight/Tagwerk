@@ -45,6 +45,8 @@ Zustandsändernde Requests mit Session-Cookie MÜSSEN Header `X-Tagwerk-CSRF: 1`
 | POST | `/auth/login` | `{ username, password }` → Cookie |
 | POST | `/auth/logout` | |
 | GET | `/auth/me` | Benutzer, Rolle, Rechte |
+| GET | `/auth/methods` | öffentlich: `{ password: true, oidc: { name } \| null }` (D-174) |
+| GET | `/auth/oidc/login`, `/auth/oidc/callback` | OIDC Authorization Code + PKCE, Weiterleitungen; Fehler → `/login?error=<code>` (D-174) |
 | PUT | `/auth/me/password` | |
 
 ### Drucken & Rendern
@@ -137,16 +139,17 @@ Antwort `Job`: `{ id, state, holdReason?, holdDetails?, printer: { id, name }, l
 | CRUD | `/counters` | `PATCH` setzt `value` nur mit Admin und Audit |
 
 ### Statistik
-| GET | `/stats/summary?from&to` | Etiketten gesamt, unklar, je Tag |
+| GET | `/stats/summary?from&to` | Etiketten gesamt, unklar, je Tag; `from`/`to` = Kalendertage in der Hub-Zeitzone, Default letzte 30 Tage (D-173) |
 | GET | `/stats/breakdown?by=printer\|template\|roll\|user\|apiKey\|source&from&to` | |
-| GET | `/stats/rolls` | Bestände, Verbrauch/Tag, Prognose „leer in ~N Tagen“ |
+| GET | `/stats/rolls?windowDays` | Bestände, Verbrauch/Tag, Prognose „leer in ~N Tagen“ (D-173) |
 
 ### Verwaltung
 | CRUD | `/users`, `/api-keys` (Token nur einmal in der Erstell-Antwort; `DELETE` widerruft und behält den Eintrag), `/webhooks` (+ `POST /webhooks/{id}/test`, `POST /webhooks/{id}/rotate-secret`, `GET /webhooks/{id}/deliveries`, `POST /webhooks/{id}/deliveries/{deliveryId}/redeliver`), `/targets` (lesen: `print`; schreiben: `admin`) |
 | GET | `/nodes`; POST `/nodes/pairing-tokens` → `{ token, expiresAt, command }`; PATCH/DELETE `/nodes/{id}` |
 | POST | `/nodes/pair` | (vom Node) `{ pairingToken, name, platform, version }` → `{ nodeId, credential }` |
-| GET/PATCH | `/settings` | GET enthält zusätzlich schreibgeschützt `zplPreview: boolean` (ob `TAGWERK_LABELIZE_URL` gesetzt ist); `ippMaxLabelsPerJob` (Default 20, D-147); `allowPrivateWebhookTargets` (Default true); `apiKeyRateLimitPerMinute` (Default 600, D-162) |
-| GET | `/audit` |
+| GET/PATCH | `/settings` | GET enthält zusätzlich schreibgeschützt `zplPreview: boolean` (ob `TAGWERK_LABELIZE_URL` gesetzt ist); `ippMaxLabelsPerJob` (Default 20, D-147); `allowPrivateWebhookTargets` (Default true); `apiKeyRateLimitPerMinute` (Default 600, D-162); `kioskPrinterIds`, `kioskTemplateIds` (D-172) |
+| PATCH | `/users/{id}` | `{ displayName?, role?, locale?, disabled?, password? }`; Deaktivieren/neues Passwort beendet Sitzungen; `409 last_admin`, `409 self_disable` (D-172). `GET /users?includeDisabled=true` |
+| GET | `/audit?limit&cursor&action=<Präfix>&actor=<id>` | `{ items (mit actorName), nextCursor }` (D-172) |
 | POST | `/backup` → Download `tagwerk-backup-<zeit>.tar.zst` (Admin) |
 | GET | `/healthz` (Liveness, öffentlich), `/readyz` (DB + Render-Worker), `/metrics` (Prometheus, Admin-Key oder `TAGWERK_METRICS_TOKEN`) |
 

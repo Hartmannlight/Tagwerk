@@ -20,6 +20,8 @@ export const users = sqliteTable("users", {
   lastLoginAt: ts("last_login_at"),
   failedLogins: integer("failed_logins").notNull().default(0),
   lockedUntil: ts("locked_until"),
+  /** OIDC subject (spec 12, D-174): accounts signed in through the identity provider are matched by `sub` */
+  oidcSub: text("oidc_sub").unique(),
 });
 
 export const sessions = sqliteTable("sessions", {

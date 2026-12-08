@@ -23,6 +23,7 @@ import { nodeRoutes, nodeSocket } from "./routes/nodes.ts";
 import { printerRoutes } from "./routes/printers.ts";
 import { integrationRoutes } from "./routes/integrations.ts";
 import { systemRoutes } from "./routes/system.ts";
+import { mcpRoutes } from "../modules/mcp/server.ts";
 import { templateRoutes } from "./routes/templates.ts";
 import multipart from "@fastify/multipart";
 import { MAX_ASSET_BYTES } from "../modules/assets/service.ts";
@@ -146,6 +147,9 @@ export async function buildApp(hub: Hub): Promise<FastifyInstance> {
     { prefix: "/api/v1" },
   );
 
+  // MCP server (spec 11.1) at the root, next to /api/v1
+  await app.register(async (scope) => mcpRoutes(scope, hub));
+
   // Studio (SPA) – static files + fallback to index.html
   const studioDir = hub.config.studioDir;
   if (studioDir && existsSync(join(studioDir, "index.html"))) {
@@ -162,7 +166,7 @@ export async function buildApp(hub: Hub): Promise<FastifyInstance> {
     });
     app.get("/*", async (req, reply) => {
       const url = req.url.split("?")[0]!;
-      if (url.startsWith("/api/") || url === "/node") return reply.code(404).send();
+      if (url.startsWith("/api/") || url === "/node" || url === "/mcp") return reply.code(404).send();
       // existing files are served by @fastify/static's own routes; everything else is the SPA
       return reply
         .header("Content-Security-Policy", CSP)

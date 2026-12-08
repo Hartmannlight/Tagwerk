@@ -24,6 +24,8 @@ import { RenderPool } from "./modules/render/pool.ts";
 import { SettingsService } from "./modules/settings/service.ts";
 import { ZplPreview } from "./modules/render/zpl-preview.ts";
 import { AuditService } from "./modules/system/audit.ts";
+import { StatsService } from "./modules/stats/service.ts";
+import { OidcService } from "./modules/auth/oidc.ts";
 import { TemplateService } from "./modules/templates/service.ts";
 import { DraftService } from "./modules/templates/drafts.ts";
 import { TemplateTransfer } from "./modules/templates/transfer.ts";
@@ -47,6 +49,8 @@ export interface Hub {
   auth: AuthService;
   settings: SettingsService;
   audit: AuditService;
+  stats: StatsService;
+  oidc: OidcService;
   assets: AssetService;
   templates: TemplateService;
   drafts: DraftService;
@@ -159,6 +163,8 @@ export async function createHub(config: Config, opts: { log?: Logger } = {}): Pr
     auth,
     settings,
     audit,
+    stats: new StatsService(sqlite, () => settings.get().timeZone),
+    oidc: new OidcService(config),
     assets,
     templates,
     drafts: new DraftService(db),

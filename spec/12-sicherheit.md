@@ -9,7 +9,7 @@ Einsatz im Heim-/Firmen-LAN, optional über Reverse-Proxy aus dem Internet errei
 - Login-Bremse: nach 5 Fehlversuchen pro Benutzer exponentielle Wartezeit (max. 15 min); pro IP 10/min.
 - Sitzungstoken: 32 Byte Zufall, im Cookie; DB speichert SHA-256. Rotation bei Login und Rollenänderung; Abmelden löscht serverseitig. Admin kann alle Sitzungen eines Benutzers beenden.
 - CSRF: Cookie `SameSite=Lax` + Pflicht-Header `X-Tagwerk-CSRF` für zustandsändernde Cookie-Requests.
-- OIDC (späterer Meilenstein): Authorization Code + PKCE, Zuordnung über `sub`, Rollen-Mapping per Gruppen-Claim.
+- OIDC (M9): Authorization Code + PKCE, Zuordnung über `sub`, Rollen-Mapping per Gruppen-Claim; Konfiguration und Regeln D-174.
 
 ## 12.3 Tokens und Secrets
 | Art | Format | Speicherung |

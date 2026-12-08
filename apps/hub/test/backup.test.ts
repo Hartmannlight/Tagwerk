@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createBackup, restoreBackup, BackupError } from "../src/modules/backup/service.ts";
+import { FakeNode } from "./helpers/fake-node.ts";
 import { ADMIN, jobState, startTestHub, type TestHub } from "./helpers/harness.ts";
 
 const work = mkdtempSync(join(tmpdir(), "tagwerk-backup-test-"));
@@ -39,7 +40,7 @@ async function download(t: TestHub, file: string) {
 }
 
 describe("ADM-04 backup and restore", () => {
-  it("backup → new installation → restore: users, templates, jobs, artifacts, counters, printers, webhook secret", async () => {
+  it("ADM-04 backup → new installation → restore: users, templates, jobs, artifacts, counters, printers, node credentials, webhook secret", async () => {
     const a = await startTestHub();
     const node = a.node();
     await node.connect();
@@ -49,6 +50,13 @@ describe("ADM-04 backup and restore", () => {
     const done = await jobState(a.admin, job.data.id, ["completed"]);
     const wh = await a.admin.post("/webhooks", { name: "Backup", url: receiverUrl, events: ["*"] });
     const secret: string = wh.data.secret;
+    // a paired node (e.g. the Pi) – its credential must survive; the local sidecar gets a fresh token on every start
+    const tok = await a.admin.post("/nodes/pairing-tokens", {});
+    const paired = await a.client().post("/nodes/pair", { pairingToken: tok.data.token, name: "pi", platform: "linux/aarch64", version: "0.1.0" });
+    expect(paired.status).toBe(201);
+    const pi = new FakeNode(a.wsUrl, paired.data.credential);
+    const piWelcome = await pi.connect();
+    pi.close();
     const key = await a.admin.post("/api-keys", { name: "erp", scopes: ["print"] });
 
     // operators may not download backups
@@ -83,6 +91,13 @@ describe("ADM-04 backup and restore", () => {
       expect(png.headers.get("content-type")).toBe("image/png");
       expect(b.hub.counters.get("box")).toBeTruthy();
       expect((await b.admin.get(`/printers/${printerId}`)).status).toBe(200);
+      // the paired node's credential still works after the restore (M9 acceptance)
+      const again = new FakeNode(b.wsUrl, paired.data.credential);
+      try {
+        expect((await again.connect()).nodeId).toBe(piWelcome.nodeId);
+      } finally {
+        again.close();
+      }
       expect((await b.admin.get("/api-keys")).data.items.map((k: { id: string }) => k.id)).toContain(key.data.id);
       // the encrypted webhook secret still signs correctly → master key came along
       bodies.length = 0;
