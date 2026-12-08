@@ -194,22 +194,27 @@ run("hub ↔ tagwerk-node (sidecar, virtual driver)", () => {
     it("M2 paper out is shown as a condition and the job waits until the printer is ready again", async () => {
       sim.formats.length = 0;
       sim.paperOut = true;
-      const r = await t.admin.post("/print", {
-        template: "qf-text",
-        data: { text: "warte" },
-        printer: zebraId,
-      });
-      const p = await waitFor(
-        async () => (await t.admin.get(`/printers/${zebraId}`)).data,
-        (x: any) => x.status.conditions.some((c: any) => c.code === "paper_out"),
-        20_000,
-      );
-      expect(p.status.state).toBe("attention");
-      expect((await t.admin.get(`/jobs/${r.data.id}`)).data.state).toMatch(/ready|dispatched/);
-      expect(sim.formats).toHaveLength(0);
-      sim.paperOut = false;
-      await jobState(t.admin, r.data.id, ["completed"], 30_000);
-      expect(sim.formats).toHaveLength(1);
+      try {
+        const r = await t.admin.post("/print", {
+          template: "qf-text",
+          data: { text: "warte" },
+          printer: zebraId,
+        });
+        const p = await waitFor(
+          async () => (await t.admin.get(`/printers/${zebraId}`)).data,
+          (x: any) => x.status.conditions.some((c: any) => c.code === "paper_out"),
+          20_000,
+        );
+        expect(p.status.state).toBe("attention");
+        // rendering may still be running on a slow machine; the job must then wait, not print
+        await jobState(t.admin, r.data.id, ["ready", "dispatched"], 20_000);
+        expect(sim.formats).toHaveLength(0);
+        sim.paperOut = false;
+        await jobState(t.admin, r.data.id, ["completed"], 30_000);
+        expect(sim.formats).toHaveLength(1);
+      } finally {
+        sim.paperOut = false; // never leave the simulator without paper for the next test
+      }
     }, 60_000);
 
     it("8.4 job-scoped setting graphicEncoding=hex is stored by the hub and used for the next job", async () => {
