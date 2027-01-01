@@ -1,6 +1,6 @@
 {
   "name": "@tagwerk/api-client",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Typed client for the Tagwerk hub API (generated from the hub's OpenAPI document)",
   "type": "module",
   "exports": { ".": "./src/index.ts" },

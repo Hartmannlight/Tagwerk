@@ -13,7 +13,7 @@ Docker Desktop.
 # compose.yaml
 services:
   tagwerk:
-    image: ghcr.io/hartmannlight/tagwerk:0.1      # oder :latest
+    image: ghcr.io/hartmannlight/tagwerk:0.2      # oder :latest
     restart: unless-stopped
     ports:
       - "8080:8080"   # Studio, API, Node-WebSocket (/node)
@@ -66,13 +66,32 @@ anlegen (Studio → Drucker → Systemdrucker).
 | `TAGWERK_OIDC_SCOPES` | `openid profile email groups` | angefragte Scopes |
 | `TAGWERK_OIDC_NAME` | `SSO` | Beschriftung des Knopfs auf der Anmeldeseite |
 
+### Anmeldung mit Keycloak
+
+Im Realm einen Client anlegen (OpenID Connect, „Client authentication“ an, „Standard flow“ an) mit der
+Weiterleitungs-URL `<TAGWERK_PUBLIC_URL>/api/v1/auth/oidc/callback`. Damit die Gruppen im ID-Token stehen, unter
+Client scopes → `<client>-dedicated` einen Mapper **Group Membership** hinzufügen: Claim-Name `groups`,
+„Full group path“ **aus**, „Add to ID token“ an. Dann:
+
+```yaml
+      TAGWERK_OIDC_ISSUER: "https://sso.example.lan/realms/haus"
+      TAGWERK_OIDC_CLIENT_ID: "tagwerk"
+      TAGWERK_OIDC_CLIENT_SECRET: "…"
+      TAGWERK_OIDC_SCOPES: "openid profile email"
+      TAGWERK_OIDC_ROLE_MAP: "tagwerk-admins=admin,tagwerk-users=operator"
+      TAGWERK_OIDC_NAME: "Keycloak"
+```
+
+`TAGWERK_OIDC_SCOPES` muss gesetzt sein: Keycloak kennt den Scope `groups` aus dem Standard ab Werk nicht und lehnt die
+Anmeldung sonst mit `invalid_scope` ab (geprüft mit Keycloak 26.4).
+
 ## Node auf einem Raspberry Pi oder Linux-Rechner
 
 Pakete stehen am GitHub-Release (`tagwerk-node_<version>_<arch>.deb` für `arm64`, `armhf`, `amd64`, dazu Tarballs für
 alle Pis inkl. Pi Zero/1 und `install.sh`).
 
 ```sh
-sudo dpkg -i tagwerk-node_0.1.0_arm64.deb          # oder: sudo sh install.sh tagwerk-node-0.1.0-<ziel>.tar.gz
+sudo dpkg -i tagwerk-node_0.2.0_arm64.deb          # oder: sudo sh install.sh tagwerk-node-0.2.0-<ziel>.tar.gz
 ```
 
 Das Paket legt den Benutzer `tagwerk`, udev-Regeln für die unterstützten Drucker, `/etc/tagwerk-node/node.toml` und den
